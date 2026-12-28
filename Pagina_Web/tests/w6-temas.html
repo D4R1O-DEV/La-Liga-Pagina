@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="es" data-color-mode="light" data-theme="laliga">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>W6 · Temas y Tabla con Zonas de Clasificación</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800;900&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="./css/base.css">
+    <link rel="stylesheet" href="./css/themes-competitions.css">
+</head>
+<body>
+
+<div class="top-bar">
+    <strong>W6 · PRUEBA DE TEMAS Y ZONAS</strong>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <select id="season-sel"></select>
+        <select id="comp-sel"></select>
+        <button id="btn-color-mode" class="btn sec">🌓 Cambiar Claro / Oscuro</button>
+    </div>
+</div>
+
+<div class="laliga-hero" id="hero-banner">
+    <div class="laliga-hero-content">
+        <div>
+            <small id="hero-sub" style="opacity:.85;font-weight:800;letter-spacing:.12em;">TEMA ACTIVO: LALIGA</small>
+            <h2 id="hero-title">Competición</h2>
+        </div>
+        <img id="hero-logo" class="laliga-hero-logo" src="" alt="" hidden>
+    </div>
+</div>
+
+<div class="container">
+    <!-- Editor rápido en vivo para custom-cup -->
+    <div class="card">
+        <h3>Vista previa en vivo de <code>[data-theme]</code></h3>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px;">
+            <button class="btn sec" data-demo-theme="laliga">Tema LaLiga</button>
+            <button class="btn sec" data-demo-theme="champions">Tema Champions</button>
+            <button class="btn sec" data-demo-theme="europa">Tema Europa</button>
+            <button class="btn sec" data-demo-theme="custom-cup">Tema Custom Cup</button>
+            <label style="font-size:12px;">--primary-bg <input id="v-bg" type="color" value="#1e1b4b"></label>
+            <label style="font-size:12px;">--accent-color <input id="v-acc" type="color" value="#f59e0b"></label>
+            <label style="font-size:12px;">--card-border <input id="v-brd" type="color" value="#6366f1"></label>
+            <input id="v-logo" placeholder="URL logo copa (opcional)" style="min-width:190px;">
+            <input id="v-banner" placeholder="URL fondo banner (opcional)" style="min-width:190px;">
+        </div>
+    </div>
+
+    <!-- Tabla con borde izquierdo y leyenda desde qualification_rules -->
+    <div class="card" id="standings-card">
+        <h3 style="margin-bottom:12px;">Tabla de Clasificación (<code>qualification_rules</code> + Ascensos/Descensos)</h3>
+        <div id="legend-box" class="qualification-legend"></div>
+        <div class="table-responsive">
+            <table class="standings-table">
+                <thead>
+                    <tr>
+                        <th>Pos</th><th>Club</th><th>PTS</th><th>PJ</th><th>Rest.</th>
+                        <th>PG</th><th>PE</th><th>PP</th><th>GF</th><th>GC</th><th>DG</th>
+                    </tr>
+                </thead>
+                <tbody id="standings-body"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Contenedor temático para verificar que Champions/Europa/Custom Cup se aíslan bien -->
+    <div id="theme-showcase"></div>
+</div>
+
+<script type="module">
+    import { loadColorMode, toggleColorMode, applyCompetitionTheme } from "./js/modules/themes.js";
+    import { subscribeSeasons, subscribeDivisions } from "./js/modules/divisions.js";
+    import { subscribeTeams } from "./js/modules/teams.js";
+    import { subscribeCompetitions } from "./js/modules/competitions.js";
+    import { subscribeQualificationRules } from "./js/modules/qualificationRules.js";
+    import { subscribeCompetitionStandings, sortStandingsRows, resolveTableZones } from "./js/modules/standings.js";
+
+    loadColorMode();
+
+    let seasonId = "";
+    let teamsMap = new Map();
+    let divisions = [];
+    let competitions = [];
+    let qRules = [];
+    let activeCompId = "";
+    let activeStats = [];
+    let unsubs = [];
+    let unsubStats = () => {};
+
+    const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+
+    document.getElementById("btn-color-mode").onclick = () => toggleColorMode();
+
+    function applyCurrentPreviewTheme(comp) {
+        const slug = applyCompetitionTheme(comp);
+        document.getElementById("hero-sub").textContent = `TEMA ACTIVO: ${slug.toUpperCase()} · MODO: ${document.documentElement.getAttribute("data-color-mode").toUpperCase()}`;
+        document.getElementById("hero-title").textContent = comp?.name || "Vista previa de tema";
+
+        const logo = document.getElementById("hero-logo");
+        const logoUrl = slug === "champions"
+            ? "https://www.fifplay.com/img/public/ucl-logo.png"
+            : slug === "europa"
+                ? "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEg0weuKWZHjnao7AOjZYvZljmYAwScJ7rNC0MeTxKXiyuhpXV6qS5COFfWLb-YnzIGA0ue3ljquRbmKsVTU8tVPeIyoxYUH5SleAPxY-myvNeMZA2ihnlfujDTi4CSK9g6dto-y0wok-Eyaqyhb95kW2pC3RORJ8gHIqdcfCiJZ1Xa7JiLDm-zO0QV3yqc/w1600/UEFA%20Europa%20League.png"
+                : (comp?.themeVars?.logoUrl || "");
+        if (logoUrl) {
+            logo.src = logoUrl;
+            logo.hidden = false;
+        } else {
+            logo.hidden = true;
+        }
+
+        const showcase = document.getElementById("theme-showcase");
+        if (slug === "champions") {
+            showcase.innerHTML = `
+                <div class="supercup-card">
+                    <h3 class="glowing-supercopa-title">CHAMPIONS LEAGUE · ESTILO AISLADO</h3>
+                    <div class="ucl-single-tree">
+                        <div class="ucl-tree-col">
+                            <h5>Semifinal</h5>
+                            <div class="ucl-match-box">
+                                <div class="ucl-team-row"><span><span class="ucl-team-badge">EQ</span> Club A</span><input class="ucl-score-input" value="2" readonly></div>
+                                <div class="ucl-team-row"><span><span class="ucl-team-badge">EQ</span> Club B</span><input class="ucl-score-input" value="1" readonly></div>
+                            </div>
+                        </div>
+                        <div class="ucl-tree-col">
+                            <h5>Campeón</h5>
+                            <div class="ucl-champion-premium"><span>👑 CAMPEÓN</span><h4>Club A</h4></div>
+                        </div>
+                    </div>
+                </div>`;
+        } else if (slug === "europa") {
+            showcase.innerHTML = `
+                <div class="europaleague-card">
+                    <h3 class="glowing-europaleague-title">EUROPA LEAGUE · ESTILO AISLADO</h3>
+                    <div class="el-tree-col" style="max-width:340px;margin-top:14px;">
+                        <h5>Gran Final</h5>
+                        <div class="el-match-box">
+                            <div class="el-team-row"><span><span class="el-team-badge">EQ</span> Club C</span><input class="el-score-input" value="3" readonly></div>
+                            <div class="el-team-row"><span><span class="el-team-badge">EQ</span> Club D</span><input class="el-score-input" value="2" readonly></div>
+                        </div>
+                    </div>
+                </div>`;
+        } else if (slug === "custom-cup") {
+            showcase.innerHTML = `
+                <div class="custom-cup-card">
+                    <h3>${esc(comp?.name || "Torneo Custom Cup")}</h3>
+                    <p style="margin:6px 0 14px;opacity:.85;">Usa --primary-bg, --accent-color y --card-border.</p>
+                    <div class="custom-cup-match-box">
+                        <span class="badge custom-cup-badge">FINAL</span>
+                        <strong style="margin-left:8px;">Equipo 1 vs Equipo 2</strong>
+                    </div>
+                </div>`;
+        } else {
+            showcase.innerHTML = "";
+        }
+    }
+
+    document.querySelectorAll("[data-demo-theme]").forEach(btn => {
+        btn.onclick = () => {
+            const slug = btn.dataset.demoTheme;
+            applyCurrentPreviewTheme({
+                name: `Demo (${slug})`,
+                themeSlug: slug,
+                themeVars: {
+                    primaryBg: document.getElementById("v-bg").value,
+                    accentColor: document.getElementById("v-acc").value,
+                    cardBorder: document.getElementById("v-brd").value,
+                    logoUrl: document.getElementById("v-logo").value.trim(),
+                    bannerBgUrl: document.getElementById("v-banner").value.trim()
+                }
+            });
+        };
+    });
+
+    ["v-bg", "v-acc", "v-brd", "v-logo", "v-banner"].forEach(id => {
+        document.getElementById(id).addEventListener("input", () => {
+            if (document.documentElement.getAttribute("data-theme") === "custom-cup") {
+                document.querySelector('[data-demo-theme="custom-cup"]').click();
+            }
+        });
+    });
+
+    function renderStandings() {
+        const comp = competitions.find(c => c.id === activeCompId);
+        const compMap = new Map(competitions.map(c => [c.id, c]));
+        const div = comp?.divisionId ? divisions.find(d => d.id === comp.divisionId) : null;
+
+        const rows = sortStandingsRows(activeStats, teamsMap);
+        const { legendItems, getRowMeta } = resolveTableZones({
+            competitionId: activeCompId,
+            division: div,
+            outgoingRules: qRules,
+            competitionsMap: compMap,
+            totalTeams: rows.length
+        });
+
+        document.getElementById("legend-box").innerHTML = legendItems.length
+            ? legendItems.map(item => `
+                <span class="qualification-legend-item">
+                    <span class="qualification-legend-dot ${item.kind !== "rule" ? "round-dot" : ""}" style="background:${esc(item.color)};"></span>
+                    ${esc(item.label)}
+                </span>`).join("")
+            : '<span style="font-size:12px;color:var(--text-muted);">Sin zonas de clasificación configuradas para esta competición.</span>';
+
+        document.getElementById("standings-body").innerHTML = rows.map((r, i) => {
+            const pos = i + 1;
+            const meta = getRowMeta(pos);
+            return `
+                <tr class="${meta.movement ? "movement-" + meta.movement : ""}" style="--zone-color:${esc(meta.zoneColor)};" title="${esc(meta.zoneLabel)}">
+                    <td>
+                        <strong>${pos}</strong>
+                        ${meta.movement ? `<span class="movement-position-dot ${meta.movement}" title="${esc(meta.movementLabel)}"></span>` : ""}
+                    </td>
+                    <td>
+                        <div class="team-cell">
+                            ${r.logoUrl ? `<img class="team-logo-mini" src="${esc(r.logoUrl)}" alt="">` : `<span class="team-logo-mini">${esc(r.teamName.slice(0,2).toUpperCase())}</span>`}
+                            <span>${esc(r.teamName)}</span>
+                        </div>
+                    </td>
+                    <td><strong>${r.points}</strong></td>
+                    <td>${r.playedMatches}</td>
+                    <td>${r.remainingMatches}</td>
+                    <td>${r.wins}</td><td>${r.draws}</td><td>${r.losses}</td>
+                    <td>${r.goalsFor}</td><td>${r.goalsAgainst}</td>
+                    <td>${r.goalDiff > 0 ? "+" + r.goalDiff : r.goalDiff}</td>
+                </tr>
+            `;
+        }).join("") || '<tr><td colspan="11">Esta competición aún no tiene estadísticas en la tabla.</td></tr>';
+    }
+
+    function selectComp(id) {
+        activeCompId = id;
+        const comp = competitions.find(c => c.id === id);
+        if (comp) applyCurrentPreviewTheme(comp);
+        unsubStats();
+        unsubStats = subscribeCompetitionStandings({ seasonId, competitionId: id }, rows => {
+            activeStats = rows;
+            renderStandings();
+        });
+    }
+
+    function selectSeason(id) {
+        seasonId = id;
+        unsubs.forEach(u => u());
+        unsubs = [
+            subscribeDivisions(seasonId, list => { divisions = list; renderStandings(); }),
+            subscribeQualificationRules(seasonId, list => { qRules = list; renderStandings(); }),
+            subscribeCompetitions(seasonId, list => {
+                competitions = list;
+                const sel = document.getElementById("comp-sel");
+                sel.innerHTML = list.map(c => `<option value="${esc(c.id)}">${esc(c.name)} (${esc(c.themeSlug)})</option>`).join("");
+                if (!list.some(c => c.id === activeCompId)) activeCompId = list[0]?.id || "";
+                if (activeCompId) { sel.value = activeCompId; selectComp(activeCompId); }
+                sel.onchange = () => selectComp(sel.value);
+            })
+        ];
+    }
+
+    subscribeTeams(list => { teamsMap = new Map(list.map(t => [t.id, t])); renderStandings(); });
+    subscribeSeasons(seasons => {
+        const sel = document.getElementById("season-sel");
+        sel.innerHTML = seasons.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("");
+        if (!seasonId && seasons.length) selectSeason(seasons[0].id);
+        sel.onchange = () => selectSeason(sel.value);
+    });
+</script>
+</body>
+</html>

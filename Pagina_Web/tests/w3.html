@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>W3 · Calendario y Estadísticas Atómicas</title>
+    <style>
+        body { font-family: system-ui, sans-serif; background: #0b1019; color: #f1f5f9; margin: 0; padding: 20px; }
+        .wrap { max-width: 1200px; margin: 0 auto; display: grid; gap: 18px; }
+        .card { background: #17202d; border: 1px solid #344154; border-radius: 12px; padding: 18px; display: grid; gap: 12px; }
+        .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        input, select { padding: 8px 10px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; font: inherit; }
+        button { padding: 8px 12px; border: 0; border-radius: 8px; font-weight: 700; cursor: pointer; background: #ee1d23; color: #fff; }
+        button.sec { background: #253347; }
+        button.sm { padding: 6px 9px; font-size: 12px; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        th, td { padding: 9px 8px; border-bottom: 1px solid #2b384b; text-align: center; }
+        th:nth-child(2), td:nth-child(2) { text-align: left; }
+        .match { background: #101827; border: 1px solid #2b384b; border-radius: 10px; padding: 12px; display: grid; gap: 8px; }
+        .score-box { width: 48px; text-align: center; font-weight: 800; }
+        .badge { padding: 3px 8px; border-radius: 99px; font-size: 11px; font-weight: 700; background: #253347; }
+        .badge.played { background: #065f46; color: #a7f3d0; }
+        .badge.wo { background: #78350f; color: #fde68a; }
+        .ok { color: #34d399; }
+        .err { color: #f87171; }
+    </style>
+</head>
+<body>
+<div class="wrap">
+    <div class="card">
+        <h1>Módulo W3 · Calendario Round-Robin y Estadísticas Atómicas</h1>
+        <div class="row">
+            <span id="auth-status">Comprobando sesión...</span>
+            <input id="email" type="email" placeholder="Correo Admin / Staff">
+            <input id="password" type="password" placeholder="Contraseña">
+            <button id="btn-login">Entrar</button>
+            <button id="btn-logout" class="sec" hidden>Salir</button>
+        </div>
+        <div class="row">
+            <select id="season-select"></select>
+            <select id="division-select"></select>
+            <label class="row" style="font-size:13px;"><input id="double-round" type="checkbox"> Ida y vuelta (2(N-1))</label>
+            <button id="btn-generate">Generar Calendario Round-Robin</button>
+            <button id="btn-pure-test" class="sec">Probar módulo puro (impar / 6 eq.)</button>
+        </div>
+        <div id="feedback"></div>
+    </div>
+
+    <div class="card">
+        <h2>Clasificación en vivo (<code>team_competition_stats</code>)</h2>
+        <div style="overflow-x:auto;">
+            <table>
+                <thead>
+                    <tr><th>#</th><th>Club</th><th>PTS</th><th>PJ</th><th>Rest.</th><th>PG</th><th>PE</th><th>PP</th><th>GF</th><th>GC</th><th>DG</th></tr>
+                </thead>
+                <tbody id="standings-body"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="row" style="justify-content:space-between;">
+            <h2>Jornadas y Marcadores</h2>
+            <select id="matchday-select"></select>
+        </div>
+        <div id="matches-list" style="display:grid; gap:10px;"></div>
+    </div>
+</div>
+
+<script type="module">
+    import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+    import { auth } from "./js/firebase.js";
+    import { getUserRole, isStaffOrAdminRole } from "./js/config.js";
+    import { subscribeTeams } from "./js/modules/teams.js";
+    import { subscribeSeasons, subscribeDivisions } from "./js/modules/divisions.js";
+    import { generateRoundRobinMatches } from "./js/modules/fixtureGenerator.js";
+    import { generateDivisionSchedule, subscribeMatchesByCompetition, recordMatchResult } from "./js/modules/matches.js";
+    import { subscribeCompetitionStandings, sortStandingsRows } from "./js/modules/standings.js";
+
+    let seasonId = "";
+    let divisions = [];
+    let activeDivId = "";
+    let teamsMap = new Map();
+    let matches = [];
+    let rawStats = [];
+    let activeMatchday = 1;
+    let unsubDivs = () => {};
+    let unsubMatches = () => {};
+    let unsubStats = () => {};
+
+    const fb = document.getElementById("feedback");
+    const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    const show = (msg, err = false) => { fb.className = err ? "err" : "ok"; fb.textContent = msg; };
+
+    onAuthStateChanged(auth, user => {
+        const role = getUserRole(user?.uid);
+        document.getElementById("auth-status").textContent = user ? `${user.email} (${role})` : "Sin sesión";
+        document.getElementById("btn-login").hidden = Boolean(user);
+        document.getElementById("btn-logout").hidden = !user;
+        document.getElementById("email").hidden = Boolean(user);
+        document.getElementById("password").hidden = Boolean(user);
+    });
+
+    document.getElementById("btn-login").onclick = async () => {
+        try {
+            await signInWithEmailAndPassword(auth, document.getElementById("email").value.trim(), document.getElementById("password").value);
+            show("Sesión iniciada.");
+        } catch (e) { show(e.message, true); }
+    };
+    document.getElementById("btn-logout").onclick = () => signOut(auth);
+
+    document.getElementById("btn-pure-test").onclick = () => {
+        const logs = [];
+        try {
+            generateRoundRobinMatches({ seasonId: "s", competitionId: "c", teamIds: ["1","2","3","4","5","6","7"] });
+            logs.push("ERROR: aceptó 7 equipos");
+        } catch (e) {
+            logs.push("OK rechazó 7: " + e.message);
+        }
+        const rr6 = generateRoundRobinMatches({ seasonId: "s", competitionId: "c", teamIds: ["1","2","3","4","5","6"], isDoubleRound: true });
+        logs.push(`OK 6 equipos ida/vuelta: ${rr6.matches.length} partidos, ${rr6.totalRounds} jornadas, ${rr6.totalMatchesPerTeam} PJ/equipo`);
+        show(logs.join(" | "));
+    };
+
+    document.getElementById("btn-generate").onclick = async () => {
+        try {
+            if (!isStaffOrAdminRole(getUserRole(auth.currentUser?.uid))) throw new Error("Requiere sesión Admin/Staff.");
+            const res = await generateDivisionSchedule({
+                divisionId: activeDivId,
+                isDoubleRound: document.getElementById("double-round").checked
+            });
+            show(`Calendario generado: ${res.totalMatches} partidos en ${res.totalRounds} jornadas.`);
+        } catch (e) { show(e.message, true); }
+    };
+
+    function renderStandings() {
+        const rows = sortStandingsRows(rawStats, teamsMap);
+        document.getElementById("standings-body").innerHTML = rows.map((r, i) => `
+            <tr>
+                <td><strong>${i + 1}</strong></td>
+                <td>${esc(r.teamName)}</td>
+                <td><strong>${r.points}</strong></td>
+                <td>${r.playedMatches}</td>
+                <td>${r.remainingMatches}</td>
+                <td>${r.wins}</td>
+                <td>${r.draws}</td>
+                <td>${r.losses}</td>
+                <td>${r.goalsFor}</td>
+                <td>${r.goalsAgainst}</td>
+                <td>${r.goalDiff > 0 ? "+" + r.goalDiff : r.goalDiff}</td>
+            </tr>
+        `).join("") || '<tr><td colspan="11">Genera el calendario para inicializar la tabla.</td></tr>';
+    }
+
+    function renderMatches() {
+        const maxMD = matches.length ? Math.max(...matches.map(m => m.matchday)) : 1;
+        if (activeMatchday > maxMD) activeMatchday = 1;
+        const mdSel = document.getElementById("matchday-select");
+        mdSel.innerHTML = Array.from({ length: maxMD }, (_, i) => `<option value="${i + 1}" ${i + 1 === activeMatchday ? "selected" : ""}>Jornada ${i + 1}</option>`).join("");
+        mdSel.onchange = () => { activeMatchday = Number(mdSel.value); renderMatches(); };
+
+        const dayMatches = matches.filter(m => m.matchday === activeMatchday);
+        document.getElementById("matches-list").innerHTML = dayMatches.map(m => {
+            const hName = teamsMap.get(m.homeTeamId)?.name || m.homeTeamId;
+            const aName = teamsMap.get(m.awayTeamId)?.name || m.awayTeamId;
+            const stCls = m.status === "PLAYED" ? "played" : m.status === "WALKOVER" ? "wo" : "";
+            return `
+                <div class="match" data-mid="${esc(m.id)}">
+                    <div class="row" style="justify-content:space-between;">
+                        <span><strong>${esc(hName)}</strong> vs <strong>${esc(aName)}</strong></span>
+                        <span class="badge ${stCls}">${esc(m.status)} (${esc(m.stage)})</span>
+                    </div>
+                    <div class="row">
+                        <input class="score-box" type="number" min="0" data-hs="${esc(m.id)}" value="${m.homeScore ?? ""}" placeholder="–">
+                        <span>:</span>
+                        <input class="score-box" type="number" min="0" data-as="${esc(m.id)}" value="${m.awayScore ?? ""}" placeholder="–">
+                        <button class="sm" data-save="${esc(m.id)}">Guardar</button>
+                        <button class="sec sm" data-wo="${esc(m.id)}|HOME">WO Local (3-0)</button>
+                        <button class="sec sm" data-wo="${esc(m.id)}|AWAY">WO Visita (0-3)</button>
+                        <button class="sec sm" data-reset="${esc(m.id)}">Anular</button>
+                    </div>
+                </div>
+            `;
+        }).join("") || "<p>No hay partidos generados todavía.</p>";
+
+        document.querySelectorAll("[data-save]").forEach(btn => {
+            btn.onclick = async () => {
+                try {
+                    const id = btn.dataset.save;
+                    const hs = document.querySelector(`[data-hs="${CSS.escape(id)}"]`).value;
+                    const as = document.querySelector(`[data-as="${CSS.escape(id)}"]`).value;
+                    await recordMatchResult({ matchId: id, homeScore: hs, awayScore: as, status: "PLAYED" });
+                    show("Resultado guardado y estadísticas recalculadas atómicamente.");
+                } catch (e) { show(e.message, true); }
+            };
+        });
+        document.querySelectorAll("[data-wo]").forEach(btn => {
+            btn.onclick = async () => {
+                try {
+                    const [id, winner] = btn.dataset.wo.split("|");
+                    await recordMatchResult({ matchId: id, status: "WALKOVER", walkoverWinner: winner });
+                    show("Walkover 3-0 registrado.");
+                } catch (e) { show(e.message, true); }
+            };
+        });
+        document.querySelectorAll("[data-reset]").forEach(btn => {
+            btn.onclick = async () => {
+                try {
+                    await recordMatchResult({ matchId: btn.dataset.reset, status: "PENDING" });
+                    show("Partido anulado; estadísticas recalculadas.");
+                } catch (e) { show(e.message, true); }
+            };
+        });
+    }
+
+    function selectDivision(id) {
+        activeDivId = id;
+        const div = divisions.find(d => d.id === id);
+        unsubMatches();
+        unsubStats();
+        if (!div) { matches = []; rawStats = []; renderStandings(); renderMatches(); return; }
+        const competitionId = div.competitionId || div.id;
+        unsubMatches = subscribeMatchesByCompetition({ seasonId, competitionId }, list => {
+            matches = list;
+            renderMatches();
+        }, e => show(e.message, true));
+        unsubStats = subscribeCompetitionStandings({ seasonId, competitionId }, list => {
+            rawStats = list;
+            renderStandings();
+        }, e => show(e.message, true));
+    }
+
+    function selectSeason(id) {
+        seasonId = id;
+        unsubDivs();
+        unsubDivs = subscribeDivisions(seasonId, list => {
+            divisions = list;
+            const sel = document.getElementById("division-select");
+            sel.innerHTML = list.map(d => `<option value="${esc(d.id)}">${esc(d.name)} (${(d.teamIds||[]).length}/${d.numeroEquipos})</option>`).join("");
+            if (!list.some(d => d.id === activeDivId)) activeDivId = list[0]?.id || "";
+            if (activeDivId) sel.value = activeDivId;
+            sel.onchange = () => selectDivision(sel.value);
+            selectDivision(activeDivId);
+        }, e => show(e.message, true));
+    }
+
+    subscribeTeams(list => {
+        teamsMap = new Map(list.map(t => [t.id, t]));
+        renderStandings();
+        renderMatches();
+    }, e => show(e.message, true));
+
+    subscribeSeasons(seasons => {
+        const sel = document.getElementById("season-select");
+        sel.innerHTML = seasons.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("");
+        if (!seasonId && seasons.length) selectSeason(seasons[0].id);
+        sel.onchange = () => selectSeason(sel.value);
+    }, e => show(e.message, true));
+</script>
+</body>
+</html>

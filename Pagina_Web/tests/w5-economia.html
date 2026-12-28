@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>W5 · Presupuestos y Movimientos</title>
+    <style>
+        body { font-family: system-ui, sans-serif; background: #0b1019; color: #f1f5f9; margin: 0; padding: 20px; }
+        .wrap { max-width: 1200px; margin: 0 auto; display: grid; gap: 18px; }
+        .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 18px; }
+        .card { background: #17202d; border: 1px solid #344154; border-radius: 12px; padding: 18px; display: grid; gap: 12px; align-content: start; }
+        .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+        input, select { padding: 8px 10px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; font: inherit; }
+        button { padding: 9px 14px; border: 0; border-radius: 8px; font-weight: 700; cursor: pointer; background: #ee1d23; color: #fff; }
+        button.sec { background: #253347; }
+        .item { background: #101827; border: 1px solid #2b384b; border-radius: 10px; padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+        .badge { padding: 3px 8px; border-radius: 99px; font-size: 11px; font-weight: 700; background: #253347; }
+        .ok { color: #34d399; }
+        .debt { color: #f87171; }
+        .err { background: #450a0a; border: 1px solid #ef4444; color: #fecaca; padding: 10px; border-radius: 8px; font-size: 13px; }
+    </style>
+</head>
+<body>
+<div class="wrap">
+    <div class="card">
+        <h1>Módulo W5 · Presupuestos, Premios Idempotentes y Movimientos</h1>
+        <div class="row">
+            <span id="auth-status">Comprobando sesión...</span>
+            <input id="email" type="email" placeholder="Correo Admin">
+            <input id="password" type="password" placeholder="Contraseña">
+            <button id="btn-login">Entrar</button>
+            <button id="btn-logout" class="sec" hidden>Salir</button>
+        </div>
+        <div id="feedback"></div>
+    </div>
+
+    <div class="grid-2">
+        <div class="card">
+            <h2>Liquidación de Competición</h2>
+            <div class="row">
+                <select id="season-select"></select>
+                <select id="comp-select" style="flex:1;"></select>
+            </div>
+            <div class="row">
+                <button id="btn-sync-matches" class="sec">1. Sincronizar premios de partidos</button>
+                <button id="btn-pay-end">2. Liquidar premios finales (Campeón / Puestos)</button>
+            </div>
+            <small style="color:#94a3b8;">Puedes pulsar ambos botones 2 veces seguidas para verificar que nunca pagan doble.</small>
+        </div>
+
+        <div class="card">
+            <h2>Ajuste Manual (Solo Admin)</h2>
+            <form id="adj-form" class="row">
+                <select id="adj-team" required style="flex:1;"></select>
+                <input id="adj-amount" type="number" placeholder="Monto € (ej. -5000000)" required>
+                <input id="adj-ref" placeholder="Motivo" required style="flex:1;">
+                <button type="submit">Aplicar ajuste</button>
+            </form>
+        </div>
+    </div>
+
+    <div class="grid-2">
+        <div class="card">
+            <h2>Presupuesto de Clubes (<code>teams</code>)</h2>
+            <div id="teams-budgets" style="display:grid; gap:8px;"></div>
+        </div>
+
+        <div class="card">
+            <div class="row" style="justify-content:space-between;">
+                <h2>Historial de <code>movimientos</code></h2>
+                <select id="mov-filter"><option value="">Todos los clubes</option></select>
+            </div>
+            <div id="mov-list" style="display:grid; gap:8px;"></div>
+        </div>
+    </div>
+</div>
+
+<script type="module">
+    import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+    import { auth } from "./js/firebase.js";
+    import { getUserRole, isAdminRole } from "./js/config.js";
+    import { subscribeTeams } from "./js/modules/teams.js";
+    import { subscribeSeasons, subscribeMovimientos } from "./js/modules/divisions.js";
+    import { subscribeCompetitions } from "./js/modules/competitions.js";
+    import { reconcileCompetitionMatchPrizes, payCompetitionEndPrizes, createManualBudgetAdjustment } from "./js/modules/economy.js";
+
+    let seasonId = "";
+    let teams = [];
+    let movs = [];
+    let unsubComps = () => {};
+
+    const fb = document.getElementById("feedback");
+    const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    const eur = n => `${Number(n || 0).toLocaleString("es-ES")} €`;
+    const show = (msg, err = false) => { fb.className = err ? "err" : "ok"; fb.textContent = msg; };
+
+    function requireAdmin() {
+        if (!isAdminRole(getUserRole(auth.currentUser?.uid))) {
+            throw new Error("Acceso denegado: inicia sesión como Owner o Admin.");
+        }
+    }
+
+    onAuthStateChanged(auth, user => {
+        const role = getUserRole(user?.uid);
+        document.getElementById("auth-status").textContent = user ? `${user.email} (${role})` : "Sin sesión";
+        document.getElementById("btn-login").hidden = Boolean(user);
+        document.getElementById("btn-logout").hidden = !user;
+        document.getElementById("email").hidden = Boolean(user);
+        document.getElementById("password").hidden = Boolean(user);
+    });
+    document.getElementById("btn-login").onclick = async () => {
+        try { await signInWithEmailAndPassword(auth, document.getElementById("email").value.trim(), document.getElementById("password").value); show("Sesión iniciada."); }
+        catch (e) { show(e.message, true); }
+    };
+    document.getElementById("btn-logout").onclick = () => signOut(auth);
+
+    document.getElementById("btn-sync-matches").onclick = async () => {
+        try {
+            requireAdmin();
+            const cid = document.getElementById("comp-select").value;
+            const res = await reconcileCompetitionMatchPrizes({ competitionId: cid });
+            show(`Revisados ${res.checkedMatches} partidos jugados; premios pendientes al día.`);
+        } catch (e) { show(e.message, true); }
+    };
+
+    document.getElementById("btn-pay-end").onclick = async () => {
+        try {
+            requireAdmin();
+            const cid = document.getElementById("comp-select").value;
+            const res = await payCompetitionEndPrizes({ competitionId: cid });
+            show(`Liquidación: ${res.paid.length} pagos nuevos (${eur(res.totalPaidAmount)}), ${res.skippedAlreadyPaid.length} ya liquidados antes.`);
+        } catch (e) { show(e.message, true); }
+    };
+
+    document.getElementById("adj-form").onsubmit = async e => {
+        e.preventDefault();
+        try {
+            requireAdmin();
+            await createManualBudgetAdjustment({
+                teamId: document.getElementById("adj-team").value,
+                monto: Number(document.getElementById("adj-amount").value),
+                referencia: document.getElementById("adj-ref").value
+            });
+            e.target.reset();
+            show("Ajuste aplicado y registrado en movimientos.");
+        } catch (err) { show(err.message, true); }
+    };
+
+    function renderTeams() {
+        document.getElementById("teams-budgets").innerHTML = teams.map(t => `
+            <div class="item">
+                <strong>${esc(t.name)}</strong>
+                <strong class="${Number(t.presupuesto) < 0 ? "debt" : "ok"}">${eur(t.presupuesto)}</strong>
+            </div>
+        `).join("") || "<p>Sin clubes.</p>";
+
+        const opts = teams.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("");
+        document.getElementById("adj-team").innerHTML = opts;
+
+        const filterSel = document.getElementById("mov-filter");
+        const prev = filterSel.value;
+        filterSel.innerHTML = '<option value="">Todos los clubes</option>' + opts;
+        filterSel.value = prev;
+    }
+
+    function renderMovs() {
+        const teamFilter = document.getElementById("mov-filter").value;
+        const map = new Map(teams.map(t => [t.id, t.name]));
+        const list = movs.filter(m => !teamFilter || m.teamId === teamFilter);
+        document.getElementById("mov-list").innerHTML = list.slice(0, 40).map(m => `
+            <div class="item">
+                <div>
+                    <strong>${esc(map.get(m.teamId) || m.teamId)}</strong> · ${esc(m.referencia)}
+                    <div style="font-size:11px;color:#94a3b8;">ID: ${esc(m.id)} <span class="badge">${esc(m.tipo)}</span></div>
+                </div>
+                <strong class="${Number(m.monto) < 0 ? "debt" : "ok"}">${Number(m.monto) >= 0 ? "+" : ""}${eur(m.monto)}</strong>
+            </div>
+        `).join("") || "<p>Sin movimientos todavía.</p>";
+    }
+
+    document.getElementById("mov-filter").onchange = renderMovs;
+
+    function selectSeason(id) {
+        seasonId = id;
+        unsubComps();
+        unsubComps = subscribeCompetitions(seasonId, comps => {
+            document.getElementById("comp-select").innerHTML = comps.map(c =>
+                `<option value="${esc(c.id)}">${esc(c.name)} (${esc(c.format)})</option>`
+            ).join("");
+        }, e => show(e.message, true));
+    }
+
+    subscribeTeams(list => { teams = list; renderTeams(); renderMovs(); }, e => show(e.message, true));
+    subscribeMovimientos(list => { movs = list; renderMovs(); }, e => show(e.message, true));
+    subscribeSeasons(seasons => {
+        const sel = document.getElementById("season-select");
+        sel.innerHTML = seasons.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("");
+        if (!seasonId && seasons.length) selectSeason(seasons[0].id);
+        sel.onchange = () => selectSeason(sel.value);
+    }, e => show(e.message, true));
+</script>
+</body>
+</html>

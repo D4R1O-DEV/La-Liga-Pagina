@@ -1,0 +1,469 @@
+/* ==========================================================================
+   TEMAS AISLADOS DE COMPETICIÓN Y BRACKETS CENTRADOS
+   ========================================================================== */
+
+#viewer-bracket-wrap {
+  overflow-x: auto;
+  padding: 8px 4px;
+}
+
+.ko-bracket-board {
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  gap: 24px;
+  width: max-content;
+  min-width: 100%;
+  margin: 0 auto;
+  padding: 18px 14px;
+  border-radius: 14px;
+}
+
+.ko-round-col {
+  flex: 0 0 295px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.ko-round-matches {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  gap: 18px;
+}
+
+.ko-final-stack {
+  display: grid;
+  gap: 18px;
+}
+
+.ko-round-title {
+  text-align: center;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  background: #f1f3f6;
+  color: #11151c;
+  border-bottom: 3px solid var(--laliga-red);
+}
+
+.ko-tie-card {
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 12px;
+  padding: 14px;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.05);
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.ko-tie-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.12);
+}
+
+.ko-leg-block {
+  display: grid;
+  gap: 7px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #e5e8ef;
+}
+
+.ko-leg-block:last-of-type {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.ko-leg-title {
+  font-size: 13px;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+.ko-leg-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.ko-leg-sub {
+  font-size: 12px;
+  opacity: 0.78;
+  overflow-wrap: anywhere;
+}
+
+.ko-scores {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.ko-score-input {
+  width: 44px !important;
+  height: 36px;
+  text-align: center;
+  font-weight: 900;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  border-radius: 7px;
+  padding: 4px;
+}
+
+.ko-summary-btn {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid #d3dae5;
+  background: #f4f6f9;
+  color: #1e293b;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+  transition: all 0.2s ease;
+}
+
+.ko-summary-btn:hover {
+  filter: brightness(1.06);
+}
+
+.ko-summary-panel {
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.04);
+  font-size: 12px;
+  display: grid;
+  gap: 4px;
+}
+
+.ko-tie-footer {
+  display: grid;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.35);
+  font-size: 12px;
+}
+
+.ko-advance {
+  font-weight: 800;
+  color: #16a34a;
+}
+
+.ko-admin-actions {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+/* ---------- 1. CHAMPIONS LEAGUE ([data-theme="champions"]) ---------- */
+[data-theme="champions"] .top-bar {
+  border-bottom-color: #2868ed;
+}
+
+[data-theme="champions"] .laliga-hero {
+  background-color: #080b17;
+  background-image: linear-gradient(
+    100deg,
+    #081cf0 0%,
+    #0736b7 34%,
+    #09266c 64%,
+    #080b17 100%
+  );
+  border-bottom: 2px solid #2868ed;
+}
+
+[data-theme="champions"] #comp-viewer .supercup-card {
+  background-color: #06123b;
+  background-image:
+    linear-gradient(
+      to bottom,
+      rgba(2, 8, 30, 0.45) 0%,
+      rgba(3, 10, 37, 0.72) 45%,
+      #06123b 100%
+    ),
+    url("https://wallpaperaccess.com/full/1348815.jpg");
+  background-size: cover;
+  background-position: center top;
+  color: #ffffff;
+  border: 2px solid #1d4ed8;
+  border-radius: 14px;
+  padding: 24px;
+  box-shadow: 0 12px 32px rgba(4, 20, 82, 0.35);
+}
+
+[data-theme="champions"] #comp-viewer .ko-round-title {
+  background: #081b4d;
+  color: #93c5fd;
+  border: 1px solid #1e40af;
+  border-bottom: 3px solid #3b82f6;
+}
+
+[data-theme="champions"] #comp-viewer .ko-tie-card {
+  background: #071946;
+  border-color: #2451b8;
+  color: #f1f6ff;
+}
+
+[data-theme="champions"] #comp-viewer .ko-leg-block {
+  border-bottom-color: rgba(147, 197, 253, 0.22);
+}
+
+[data-theme="champions"] #comp-viewer .ko-score-input {
+  background: #041033;
+  color: #ffffff;
+  border-color: #3b82f6;
+}
+
+[data-theme="champions"] #comp-viewer .ko-summary-btn {
+  background: #0c2766;
+  border-color: #295cc7;
+  color: #dbeafe;
+}
+
+[data-theme="champions"] #comp-viewer .ko-summary-panel {
+  background: rgba(2, 10, 32, 0.55);
+  color: #dbeafe;
+}
+
+[data-theme="champions"] #comp-viewer .ko-advance {
+  color: #4ade80;
+}
+
+[data-theme="champions"] #comp-viewer .champion-box {
+  background: linear-gradient(135deg, #07143a 0%, #10275b 50%, #071232 100%);
+  border: 1px solid rgba(255, 208, 93, 0.85);
+  color: #fff2c9;
+}
+
+[data-theme="champions"] #comp-viewer .champion-box h4 {
+  color: #ffda82;
+}
+
+/* ---------- 2. EUROPA LEAGUE ([data-theme="europa"]) ---------- */
+[data-theme="europa"] .top-bar {
+  border-bottom-color: #f05b21;
+}
+
+[data-theme="europa"] .laliga-hero {
+  background-color: #080b17;
+  background-image: linear-gradient(
+    100deg,
+    #ff5a16 0%,
+    #e94b10 34%,
+    #8b290e 66%,
+    #1c0b0d 100%
+  );
+  border-bottom: 2px solid #f05b21;
+}
+
+[data-theme="europa"] #comp-viewer .europaleague-card {
+  background-color: #090809;
+  background-image:
+    linear-gradient(
+      to bottom,
+      rgba(15, 5, 4, 0.35) 0%,
+      rgba(12, 5, 5, 0.7) 45%,
+      #090809 100%
+    ),
+    url("https://img.uefa.com/imgml/uefacom/uel/fallback.jpg");
+  background-size: cover;
+  background-position: center top;
+  color: #fff5ed;
+  border: 2px solid #f05b21;
+  border-radius: 14px;
+  padding: 24px;
+  box-shadow: 0 12px 32px rgba(240, 91, 33, 0.25);
+}
+
+[data-theme="europa"] #comp-viewer .ko-round-title {
+  background: #1f0e09;
+  color: #ffb366;
+  border: 1px solid #9a3412;
+  border-bottom: 3px solid #f97316;
+}
+
+[data-theme="europa"] #comp-viewer .ko-tie-card {
+  background: #180b08;
+  border-color: #c2410c;
+  color: #fff5ed;
+}
+
+[data-theme="europa"] #comp-viewer .ko-leg-block {
+  border-bottom-color: rgba(251, 146, 60, 0.25);
+}
+
+[data-theme="europa"] #comp-viewer .ko-score-input {
+  background: #110705;
+  color: #ffffff;
+  border-color: #f97316;
+}
+
+[data-theme="europa"] #comp-viewer .ko-summary-btn {
+  background: #2b130d;
+  border-color: #c2410c;
+  color: #fed7aa;
+}
+
+[data-theme="europa"] #comp-viewer .ko-summary-panel {
+  background: rgba(10, 4, 2, 0.55);
+  color: #fed7aa;
+}
+
+[data-theme="europa"] #comp-viewer .ko-advance {
+  color: #4ade80;
+}
+
+[data-theme="europa"] #comp-viewer .champion-box {
+  background: linear-gradient(135deg, #271007 0%, #511c08 55%, #160904 100%);
+  border: 1px solid #fb923c;
+  color: #fff5ed;
+}
+
+[data-theme="europa"] #comp-viewer .champion-box h4 {
+  color: #fdba74;
+}
+
+/* ---------- 3. TEMA CONFIGURABLE ([data-theme="custom-cup"]) ---------- */
+[data-theme="custom-cup"] {
+  --primary-bg: #141824;
+  --accent-color: #ee1d23;
+  --card-border: #334155;
+  --banner-bg-image: none;
+}
+
+[data-theme="custom-cup"] .top-bar {
+  border-bottom-color: var(--accent-color);
+}
+
+[data-theme="custom-cup"] .laliga-hero {
+  background-color: var(--primary-bg);
+  background-image:
+    linear-gradient(
+      110deg,
+      color-mix(in srgb, var(--primary-bg) 86%, #000) 0%,
+      color-mix(in srgb, var(--accent-color) 42%, var(--primary-bg)) 100%
+    ),
+    var(--banner-bg-image);
+  background-size: cover;
+  background-position: center;
+  border-bottom: 2px solid var(--accent-color);
+}
+
+[data-theme="custom-cup"] #comp-viewer .custom-cup-card {
+  background: var(--primary-bg);
+  color: #f8fafc;
+  border: 2px solid var(--card-border);
+  border-top: 4px solid var(--accent-color);
+  border-radius: 14px;
+  padding: 24px;
+}
+
+[data-theme="custom-cup"] #comp-viewer .ko-round-title {
+  background: color-mix(in srgb, var(--primary-bg) 75%, #000);
+  color: #ffffff;
+  border: 1px solid var(--card-border);
+  border-bottom: 3px solid var(--accent-color);
+}
+
+[data-theme="custom-cup"] #comp-viewer .ko-tie-card {
+  background: color-mix(in srgb, var(--primary-bg) 84%, #000);
+  border-color: var(--card-border);
+  color: #f8fafc;
+}
+
+[data-theme="custom-cup"] #comp-viewer .ko-leg-block {
+  border-bottom-color: rgba(255, 255, 255, 0.14);
+}
+
+[data-theme="custom-cup"] #comp-viewer .ko-score-input {
+  background: rgba(0, 0, 0, 0.45);
+  color: #ffffff;
+  border-color: var(--card-border);
+}
+
+[data-theme="custom-cup"] #comp-viewer .ko-summary-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--card-border);
+  color: #f8fafc;
+}
+
+[data-theme="custom-cup"] #comp-viewer .ko-summary-panel {
+  background: rgba(0, 0, 0, 0.35);
+  color: #e2e8f0;
+}
+
+[data-theme="custom-cup"] #comp-viewer .ko-advance {
+  color: #4ade80;
+}
+
+[data-theme="custom-cup"] #comp-viewer .champion-box {
+  background: color-mix(in srgb, var(--primary-bg) 78%, #000);
+  border: 2px solid var(--accent-color);
+  color: #ffffff;
+}
+
+[data-theme="champions"] #comp-viewer .section-red-hero {
+  background: linear-gradient(112deg, #081cf0 0%, #0736b7 58%, #0a1b54 100%);
+}
+
+[data-theme="champions"] #comp-viewer .hero-tab-card.active {
+  color: #0736b7;
+  border-color: #1d4ed8;
+}
+
+[data-theme="europa"] #comp-viewer .section-red-hero {
+  background: linear-gradient(112deg, #d9410d 0%, #f05b21 55%, #8b290e 100%);
+}
+
+[data-theme="europa"] #comp-viewer .hero-tab-card.active {
+  color: #c2410c;
+  border-color: #ea580c;
+}
+
+[data-theme="custom-cup"] #comp-viewer .section-red-hero {
+  background: linear-gradient(
+    112deg,
+    var(--primary-bg) 0%,
+    color-mix(in srgb, var(--accent-color) 68%, var(--primary-bg)) 100%
+  );
+}
+
+[data-theme="custom-cup"] #comp-viewer .hero-tab-card.active {
+  color: var(--accent-color);
+  border-color: var(--accent-color);
+}
+
+.champion-box {
+  border-radius: 12px;
+  padding: 20px 14px;
+  text-align: center;
+  background: #11151c;
+  color: #ffffff;
+  border: 2px solid #d97706;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+
+.champion-box span {
+  display: block;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  opacity: 0.85;
+  margin-bottom: 6px;
+}
+
+.champion-box h4 {
+  color: #fbbf24;
+  font-size: 18px;
+}

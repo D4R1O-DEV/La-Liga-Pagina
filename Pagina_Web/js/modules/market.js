@@ -1,0 +1,145 @@
+import { calculatePlayerEconomics } from "../models/schema.js";
+
+export const POSITION_LABELS = Object.freeze({
+  POR: "Portero",
+  DFC: "Defensa Central",
+  LAT: "Lateral",
+  MCD: "Mediocentro Defensivo",
+  MC: "Mediocentro",
+  MCO: "Mediocentro Ofensivo",
+  EXT: "Extremo",
+  DEL: "Delantero",
+  // Respaldo por compatibilidad
+  DEF: "Defensa",
+  MED: "Mediocampista",
+});
+
+export function formatPosicionLabel(pos) {
+  const key = String(pos || "").toUpperCase();
+  return POSITION_LABELS[key] || key || "Sin posición";
+}
+
+const RANK_LABELS = Object.freeze({
+  bronce_1: "Bronce 1",
+  bronce_2: "Bronce 2",
+  bronce_3: "Bronce 3",
+  plata_1: "Plata 1",
+  plata_2: "Plata 2",
+  plata_3: "Plata 3",
+  oro_1: "Oro 1",
+  oro_2: "Oro 2",
+  oro_3: "Oro 3",
+  leyenda_1: "Leyenda 1",
+  leyenda_2: "Leyenda 2",
+  leyenda_3: "Leyenda 3",
+  clase_mundial_1: "Clase Mundial 1",
+  clase_mundial_2: "Clase Mundial 2",
+  clase_mundial_3: "Clase Mundial 3",
+  salon_fama: "Salón de la Fama",
+  bronce: "Bronce",
+  plata: "Plata",
+  oro: "Oro",
+  leyenda: "Leyenda",
+  clase_mundial: "Clase Mundial",
+});
+
+const STATUS_META = Object.freeze({
+  libre: { label: "Agente libre", cls: "state-libre" },
+  en_club: { label: "En club", cls: "state-club" },
+  en_venta: { label: "En venta", cls: "state-venta" },
+  prestado: { label: "Prestado", cls: "state-prestado" },
+});
+
+export function formatRankLabel(rango) {
+  const key = String(rango || "").toLowerCase();
+  return RANK_LABELS[key] || String(rango || "Sin rango").replace(/_/g, " ");
+}
+
+export function formatEstadoMeta(estado) {
+  const key = String(estado || "libre").toLowerCase();
+  return (
+    STATUS_META[key] || { label: key.replace(/_/g, " "), cls: "state-club" }
+  );
+}
+
+export function enrichPlayerForMarket(
+  jugador,
+  teamsMap = new Map(),
+  divisions = [],
+  ligaConfig = null,
+) {
+  const team = jugador.teamId ? teamsMap.get(jugador.teamId) : null;
+  const division = team
+    ? divisions.find(
+        (d) => Array.isArray(d.teamIds) && d.teamIds.includes(team.id),
+      )
+    : null;
+
+  const econ = calculatePlayerEconomics({
+    rango: jugador.rango || "bronce_1",
+    rendimiento: jugador.rendimiento ?? 1,
+    rangoVerificadoEn: jugador.rangoVerificadoEn || null,
+    config: ligaConfig,
+  });
+  return {
+    ...jugador,
+    teamName: team?.name || "Agente libre",
+    teamLogo: team?.logoUrl || "",
+    divisionId: division?.id || null,
+    divisionName: division?.name || "Sin división",
+    valorCalculado: jugador.valor ?? econ.valor,
+    clausulaCalculada: econ.clausula,
+    rangoVencido: econ.rangoVencido,
+    stats: {
+      partidos: Number(jugador.stats?.partidos) || 0,
+      goles: Number(jugador.stats?.goles) || 0,
+      asistencias: Number(jugador.stats?.asistencias) || 0,
+      paradas: Number(jugador.stats?.paradas) || 0,
+    },
+  };
+}
+
+export function filterMarketPlayers(players, filters = {}) {
+  const search = String(filters.search || "")
+    .trim()
+    .toLowerCase();
+  const pos = String(filters.position || "").toUpperCase();
+  const estado = String(filters.estado || "").toLowerCase();
+  const rango = String(filters.rango || "").toLowerCase();
+  const divisionId = String(filters.divisionId || "");
+  const order = String(filters.order || "value-desc");
+
+  const filtered = players.filter((p) => {
+    if (pos && p.posicion !== pos) return false;
+    if (estado && p.estado !== estado) return false;
+    if (
+      rango &&
+      p.rango !== rango &&
+      !String(p.rango || "").startsWith(rango + "_")
+    )
+      return false;
+    if (divisionId && p.divisionId !== divisionId) return false;
+    if (search) {
+      const haystack =
+        `${p.apodo} ${p.robloxUser} ${p.discordUser} ${p.teamName}`.toLowerCase();
+      if (!haystack.includes(search)) return false;
+    }
+    return true;
+  });
+
+  filtered.sort((a, b) => {
+    if (order === "value-asc") return a.valorCalculado - b.valorCalculado;
+    if (order === "goals-desc")
+      return (
+        b.stats.goles - a.stats.goles || b.valorCalculado - a.valorCalculado
+      );
+    if (order === "name-asc")
+      return String(a.apodo || a.robloxUser).localeCompare(
+        String(b.apodo || b.robloxUser),
+        "es",
+      );
+    return b.valorCalculado - a.valorCalculado;
+  });
+
+  return filtered;
+}

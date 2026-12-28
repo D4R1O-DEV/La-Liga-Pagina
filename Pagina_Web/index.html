@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="laliga">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>La Liga Ilegal Soccer · Oficial</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://unpkg.com/aos@2.3.1/dist/aos.css" rel="stylesheet">
+    <link rel="stylesheet" href="./css/base.css">
+    <link rel="stylesheet" href="./css/themes-competitions.css">
+    <link rel="stylesheet" href="./css/components.css">
+</head>
+<body>
+
+<div class="liga-clubs-band" aria-label="Clubes participantes">
+    <div class="liga-clubs-title">CLUBES</div>
+    <div class="clubs-ticker-bar">
+        <div class="ticker-items" id="ticker-clubs"></div>
+    </div>
+</div>
+
+<div class="liga-site-meta">
+    <div class="liga-site-meta-left">
+        <strong>LA LIGA ILEGAL SOCCER</strong>
+        <span style="color:var(--text-muted);">Illegal Soccer · Roblox</span>
+        <select id="global-season-select" aria-label="Temporada activa"></select>
+    </div>
+    <div class="header-controls-right">
+        <button id="btn-sound-toggle" class="icon-btn" type="button" title="Activar o silenciar música">
+            <i data-lucide="volume-2"></i> <span>Sonido: ON</span>
+        </button>
+        <button id="btn-admin-modal" class="icon-btn" type="button">
+            <i data-lucide="shield-check"></i> <span>Admin</span>
+        </button>
+        <button id="btn-staff-modal" class="icon-btn" type="button">
+            <i data-lucide="users"></i> <span>Staff</span>
+        </button>
+    </div>
+</div>
+
+<header class="top-bar">
+    <nav class="nav-bar-left" aria-label="Secciones principales">
+        <button class="nav-link-btn active" data-view="inicio">Inicio</button>
+        <button class="nav-link-btn" data-view="competiciones">Ligas y Competiciones</button>
+        <button class="nav-link-btn" data-view="clubes">Clubes</button>
+    </nav>
+
+    <div class="brand-center" id="brand-home-btn" role="button" tabindex="0" title="Ir a Inicio">
+        <img src="https://assets.laliga.com/assets/logos/LL_RGB_h_color/LL_RGB_h_color.png" alt="La Liga Ilegal Soccer">
+        <span class="brand-home-tag">INICIO</span>
+    </div>
+
+    <nav class="nav-bar-right" aria-label="Premios, mercado y actualidad">
+        <button class="nav-link-btn" data-view="premios">Balón de Oro</button>
+        <button class="nav-link-btn" data-view="mercado">Mercado</button>
+        <button class="nav-link-btn" data-view="noticias">Noticias</button>
+        <button class="nav-link-btn" data-view="amistosos">Amistosos</button>
+        <button class="nav-link-btn" data-view="admin" id="nav-admin-btn" hidden>Panel Admin</button>
+    </nav>
+</header>
+
+<section class="laliga-hero" id="hero-banner">
+    <div class="laliga-hero-content">
+        <div>
+            <small id="hero-kicker" style="opacity:.9;font-weight:800;letter-spacing:.1em;display:block;margin-bottom:4px;">TEMPORADA OFICIAL</small>
+            <h2 id="hero-title">LA LIGA ILEGAL SOCCER</h2>
+        </div>
+        <img id="hero-logo" class="laliga-hero-logo" src="" alt="" hidden>
+    </div>
+</section>
+
+<main class="container">
+    <div id="global-feedback"></div>
+
+    <!-- 1. INICIO -->
+    <section id="view-inicio" class="view-section">
+        <div class="home-grid">
+            <div class="home-slider-card" id="home-slider" data-aos="fade-up">
+                <span class="home-slider-giant" id="home-slider-giant" aria-hidden="true">01</span>
+                <div class="home-slider-copy">
+                    <div class="home-eyebrow"><span class="home-live-dot"></span> <span id="home-slider-kicker">LIGA ILEGAL SOCCER · PORTADA</span></div>
+                    <h2 class="home-slider-headline" id="home-slider-title">EL FÚTBOL<br><em>SE VIVE AQUÍ.</em></h2>
+                    <p id="home-slider-desc">Consulta tablas, calendarios, fichajes y estadísticas oficiales de la competición.</p>
+                    <div class="home-slider-actions">
+                        <button class="btn home-btn-dark" id="home-slider-cta">Explorar <i data-lucide="arrow-up-right"></i></button>
+                        <button class="btn home-btn-outline" id="home-slider-cta-sec">Clasificación <i data-lucide="arrow-right"></i></button>
+                    </div>
+                </div>
+
+                <div class="home-slider-panel">
+                    <div style="border-bottom:1px solid rgba(255,255,255,.16);padding-bottom:8px;">
+                        <div class="meta-label" style="color:#ff8f9d;font-size:10px;">RESUMEN DE LA LIGA</div>
+                        <strong id="home-slider-panel-title" style="color:#fff;font-size:13px;">TOP 5 · CLASIFICACIÓN</strong>
+                    </div>
+                    <div id="home-slider-rows" style="display:grid;gap:5px;"></div>
+                </div>
+
+                <div class="home-slider-footer">
+                    <div class="home-dashes" id="home-slider-dashes">
+                        <button type="button" class="home-dash is-active" data-hslide="0" aria-label="Slide 1"></button>
+                        <button type="button" class="home-dash" data-hslide="1" aria-label="Slide 2"></button>
+                        <button type="button" class="home-dash" data-hslide="2" aria-label="Slide 3"></button>
+                        <button type="button" class="home-dash" data-hslide="3" aria-label="Slide 4"></button>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;">
+                        <span id="home-slider-counter" style="font-size:11px;font-weight:800;letter-spacing:.08em;">01 / 04</span>
+                        <button type="button" class="home-circle-btn" id="home-slider-prev" aria-label="Anterior"><i data-lucide="chevron-left"></i></button>
+                        <button type="button" class="home-circle-btn" id="home-slider-pause" aria-label="Pausar o reanudar"><i data-lucide="pause"></i></button>
+                        <button type="button" class="home-circle-btn" id="home-slider-next" aria-label="Siguiente"><i data-lucide="chevron-right"></i></button>
+                    </div>
+                </div>
+            </div>
+
+            <aside class="home-side-card" data-aos="fade-up" data-aos-delay="50">
+                <div>
+                    <small style="color:#ff4b44;font-weight:900;letter-spacing:.12em;">COMPETICIONES</small>
+                    <h3 style="margin:10px 0 18px;">LIGAS Y COPAS.<br>UNA SOLA PASIÓN.</h3>
+                </div>
+                <div id="home-comps-summary" style="display:grid;"></div>
+            </aside>
+
+            <div class="home-quick-row" data-aos="fade-up" data-aos-delay="80">
+                <button class="home-quick-card" data-go-view="competiciones">
+                    <span class="home-quick-num">01</span>
+                    <i data-lucide="arrow-up-right" class="home-quick-arrow"></i>
+                    <strong style="font-family:'Outfit',sans-serif;font-size:18px;">LIGAS Y COPAS</strong>
+                    <small class="field-help">Tablas, jornadas y llaves</small>
+                </button>
+                <button class="home-quick-card" data-go-view="clubes">
+                    <span class="home-quick-num">02</span>
+                    <i data-lucide="arrow-up-right" class="home-quick-arrow"></i>
+                    <strong style="font-family:'Outfit',sans-serif;font-size:18px;">CLUBES</strong>
+                    <small class="field-help">Plantillas y presupuestos</small>
+                </button>
+                <button class="home-quick-card" data-go-view="mercado">
+                    <span class="home-quick-num">03</span>
+                    <i data-lucide="arrow-up-right" class="home-quick-arrow"></i>
+                    <strong style="font-family:'Outfit',sans-serif;font-size:18px;">MERCADO</strong>
+                    <small class="field-help">Valores, rangos y cláusulas</small>
+                </button>
+                <button class="home-quick-card" data-go-view="premios">
+                    <span class="home-quick-num">04</span>
+                    <i data-lucide="arrow-up-right" class="home-quick-arrow"></i>
+                    <strong style="font-family:'Outfit',sans-serif;font-size:18px;">BALÓN DE ORO</strong>
+                    <small class="field-help">Rankings oficiales</small>
+                </button>
+            </div>
+
+            <div class="card home-snapshot-card" style="margin-bottom:0;" data-aos="fade-up">
+                <div class="home-block-heading">
+                    <div>
+                        <small id="home-snapshot-label" style="color:var(--laliga-red);font-weight:900;letter-spacing:.1em;font-size:10px;">DATOS EN DIRECTO</small>
+                        <h3 style="font-size:24px;">CLASIFICACIÓN</h3>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <button type="button" class="btn sec sm" id="home-snapshot-prev" aria-label="Liga anterior"><i data-lucide="arrow-left"></i></button>
+                        <button type="button" class="btn sec sm" id="home-snapshot-next" aria-label="Liga siguiente"><i data-lucide="arrow-right"></i></button>
+                        <button type="button" class="btn sec sm" id="home-snapshot-full" style="color:var(--laliga-red);border-color:transparent;">VER TABLA COMPLETA <i data-lucide="arrow-up-right"></i></button>
+                    </div>
+                </div>
+                <div id="home-snapshot-rows"></div>
+            </div>
+
+            <div class="card home-news-card" style="margin-bottom:0;" data-aos="fade-up" data-aos-delay="50">
+                <div class="home-block-heading">
+                    <div>
+                        <small style="color:var(--laliga-red);font-weight:900;letter-spacing:.1em;font-size:10px;">ACTUALIDAD DE LA LIGA</small>
+                        <h3 style="font-size:24px;">EXPLORA EL TORNEO</h3>
+                    </div>
+                </div>
+                <div style="display:grid;">
+                    <button class="home-explore-link" data-go-view="premios">
+                        <div>
+                            <div style="font-size:10px;font-weight:900;color:var(--laliga-red);letter-spacing:.1em;">01 / PREMIOS</div>
+                            <strong style="font-family:'Outfit',sans-serif;font-size:16px;">LOS MEJORES DE LA TEMPORADA</strong>
+                            <div class="field-help">Balón de Oro, Bota de Oro y Guante de Oro</div>
+                        </div>
+                        <i data-lucide="arrow-up-right" style="color:var(--laliga-red);"></i>
+                    </button>
+                    <button class="home-explore-link" data-go-view="mercado">
+                        <div>
+                            <div style="font-size:10px;font-weight:900;color:var(--laliga-red);letter-spacing:.1em;">02 / MERCADO</div>
+                            <strong style="font-family:'Outfit',sans-serif;font-size:16px;">EL MERCADO ESTÁ ABIERTO</strong>
+                            <div class="field-help">Fichajes, rangos, valores y cláusulas</div>
+                        </div>
+                        <i data-lucide="arrow-up-right" style="color:var(--laliga-red);"></i>
+                    </button>
+                    <button class="home-explore-link" data-go-view="amistosos">
+                        <div>
+                            <div style="font-size:10px;font-weight:900;color:var(--laliga-red);letter-spacing:.1em;">03 / AMISTOSOS</div>
+                            <strong style="font-family:'Outfit',sans-serif;font-size:16px;">MÁS ALLÁ DE LA LIGA</strong>
+                            <div class="field-help">Encuentros amistosos entre clubes</div>
+                        </div>
+                        <i data-lucide="arrow-up-right" style="color:var(--laliga-red);"></i>
+                    </button>
+                    <button class="home-explore-link" style="border-bottom:0;" data-go-view="noticias">
+                        <div>
+                            <div style="font-size:10px;font-weight:900;color:var(--laliga-red);letter-spacing:.1em;">04 / NOTICIAS</div>
+                            <strong style="font-family:'Outfit',sans-serif;font-size:16px;">COMUNICADOS Y AVISOS</strong>
+                            <div class="field-help">Últimas novedades oficiales</div>
+                        </div>
+                        <i data-lucide="arrow-up-right" style="color:var(--laliga-red);"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 2. LIGAS Y COMPETICIONES (PILAS 1-COLUMNA -> ENTRAR AL APARTADO) -->
+    <section id="view-competiciones" class="view-section" hidden>
+        <div id="comp-catalog-view">
+            <div class="card" data-aos="fade-up">
+                <div class="blocks-section-head">
+                    <h3 class="blocks-section-title">Ligas</h3>
+                    <span class="field-help">Divisiones y ligas regulares</span>
+                </div>
+                <div id="leagues-blocks-grid" class="blocks-vertical-stack"></div>
+            </div>
+            <div class="card" data-aos="fade-up" data-aos-delay="50">
+                <div class="blocks-section-head">
+                    <h3 class="blocks-section-title">Copas y Torneos</h3>
+                    <span class="field-help">Eliminatorias y torneos especiales</span>
+                </div>
+                <div id="cups-blocks-grid" class="blocks-vertical-stack"></div>
+            </div>
+        </div>
+
+        <div id="comp-viewer" hidden>
+            <div class="comp-topbar-back">
+                <button type="button" class="btn sec" id="btn-back-comps"><i data-lucide="arrow-left"></i> Volver a Ligas y Competiciones</button>
+                <span class="pill-badge" id="comp-viewer-meta"></span>
+            </div>
+
+            <div class="sub-tabs" id="comp-subtabs">
+                <button class="tab-btn active" data-ctab="tabla">Clasificación / Cuadro</button>
+                <button class="tab-btn" data-ctab="partidos">Jornadas</button>
+                <button class="tab-btn" data-ctab="stats">Estadísticas</button>
+                <button class="tab-btn" data-ctab="premios">Premios y Cupos</button>
+            </div>
+
+            <div id="ctab-tabla" class="card has-red-hero">
+                <div id="viewer-standings-hero" class="section-red-hero">
+                    <span class="section-red-hero-kicker">LA LIGA ILEGAL SOCCER / CLASIFICACIÓN</span>
+                    <h3 id="viewer-standings-title">Tabla de Posiciones</h3>
+                    <div id="viewer-legend" class="qualification-legend qualification-legend-white"></div>
+                </div>
+                <div class="card-body-pad">
+                    <div id="viewer-standings-wrap">
+                        <div class="table-responsive">
+                            <table class="standings-table">
+                                <thead>
+                                    <tr>
+                                        <th>Pos</th><th>Club</th><th>PTS</th><th>PJ</th><th>Rest.</th>
+                                        <th>PG</th><th>PE</th><th>PP</th><th>GF</th><th>GC</th><th>DG</th><th>Últimos 5</th><th>Plantilla</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="viewer-standings-body"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div id="viewer-bracket-wrap" hidden>
+                        <div id="viewer-bracket-board" class="ko-bracket-board"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div id="ctab-partidos" class="card has-red-hero" hidden>
+                <div class="section-red-hero">
+                    <span class="section-red-hero-kicker">LA LIGA ILEGAL SOCCER / CALENDARIO</span>
+                    <h3>Jornadas y resultados</h3>
+                    <div class="matchday-nav-bar">
+                        <button type="button" class="btn sec sm" id="viewer-md-prev"><i data-lucide="chevron-left"></i> Anterior</button>
+                        <select id="viewer-stage-filter" aria-label="Seleccionar jornada"></select>
+                        <button type="button" class="btn sec sm" id="viewer-md-next">Siguiente <i data-lucide="chevron-right"></i></button>
+                    </div>
+                </div>
+                <div class="card-body-pad">
+                    <div id="viewer-matches-list" class="matches-grid"></div>
+                </div>
+            </div>
+
+            <div id="ctab-stats" class="card has-red-hero" hidden>
+                <div class="section-red-hero">
+                    <span class="section-red-hero-kicker">LA LIGA ILEGAL SOCCER / ESTADÍSTICAS</span>
+                    <h3>Estadísticas de jugadores</h3>
+                    <p>Consulta los líderes en goles, asistencias y atajadas de esta competición.</p>
+                    <div class="hero-tabs-grid" id="viewer-stat-pills">
+                        <button type="button" class="hero-tab-card active" data-vstat="goles">Goles</button>
+                        <button type="button" class="hero-tab-card" data-vstat="asistencias">Asistencias</button>
+                        <button type="button" class="hero-tab-card" data-vstat="paradas">Atajadas</button>
+                    </div>
+                </div>
+                <div class="card-body-pad">
+                    <div id="viewer-stats-content"></div>
+                </div>
+            </div>
+
+            <div id="ctab-premios" class="card has-red-hero" hidden>
+                <div class="section-red-hero">
+                    <span class="section-red-hero-kicker">LA LIGA ILEGAL SOCCER / PREMIOS Y CUPOS</span>
+                    <h3>Premios y Clasificados</h3>
+                    <p>Reparto económico y plazas clasificatorias configuradas para el torneo.</p>
+                </div>
+                <div class="card-body-pad">
+                    <div id="viewer-prizes-content"></div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 3. CLUBES -->
+    <section id="view-clubes" class="view-section" hidden>
+        <div class="card has-red-hero" data-aos="fade-up">
+            <div class="section-red-hero">
+                <span class="section-red-hero-kicker">LA LIGA ILEGAL SOCCER / CLUBES</span>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+                    <div>
+                        <h2>Clubes de la Liga</h2>
+                        <p>Pulsa un club para consultar su plantilla, partidos asignados y presupuesto.</p>
+                    </div>
+                    <input id="clubs-search" type="search" placeholder="Buscar club..." style="max-width:260px;">
+                </div>
+            </div>
+            <div class="card-body-pad">
+                <div id="clubs-directory-grid" class="blocks-grid"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 4. MERCADO -->
+    <section id="view-mercado" class="view-section" hidden>
+        <div class="market-layout">
+            <aside class="market-rail" data-aos="fade-up">
+                <h3>Filtros</h3>
+                <p class="field-help">Los fichajes y ofertas se gestionan mediante el bot de Discord.</p>
+                <label class="field-help">Buscar <input id="mk-search" type="search" placeholder="Apodo, Roblox, Discord o club"></label>
+                <label class="field-help">División <select id="mk-div"><option value="">Todas</option></select></label>
+                <label class="field-help">Posición
+                    <select id="mk-pos">
+                        <option value="">Todas</option>
+                        <option value="POR">POR · Portero</option>
+                        <option value="DFC">DFC · Defensa Central</option>
+                        <option value="LAT">LAT · Lateral</option>
+                        <option value="MCD">MCD · Mediocentro Defensivo</option>
+                        <option value="MC">MC · Mediocentro</option>
+                        <option value="MCO">MCO · Mediocentro Ofensivo</option>
+                        <option value="EXT">EXT · Extremo</option>
+                        <option value="DEL">DEL · Delantero</option>
+                    </select>
+                </label>
+                <label class="field-help">Estado
+                    <select id="mk-estado">
+                        <option value="">Todos</option><option value="libre">Libre</option>
+                        <option value="en_club">En club</option><option value="en_venta">En venta</option><option value="prestado">Prestado</option>
+                    </select>
+                </label>
+                <label class="field-help">Rango
+                    <select id="mk-rango">
+                        <option value="">Todos</option>
+                        <optgroup label="Bronce">
+                            <option value="bronce">Todo Bronce</option>
+                            <option value="bronce_1">Bronce 1</option>
+                            <option value="bronce_2">Bronce 2</option>
+                            <option value="bronce_3">Bronce 3</option>
+                        </optgroup>
+                        <optgroup label="Plata">
+                            <option value="plata">Todo Plata</option>
+                            <option value="plata_1">Plata 1</option>
+                            <option value="plata_2">Plata 2</option>
+                            <option value="plata_3">Plata 3</option>
+                        </optgroup>
+                        <optgroup label="Oro">
+                            <option value="oro">Todo Oro</option>
+                            <option value="oro_1">Oro 1</option>
+                            <option value="oro_2">Oro 2</option>
+                            <option value="oro_3">Oro 3</option>
+                        </optgroup>
+                        <optgroup label="Leyenda">
+                            <option value="leyenda">Todo Leyenda</option>
+                            <option value="leyenda_1">Leyenda 1</option>
+                            <option value="leyenda_2">Leyenda 2</option>
+                            <option value="leyenda_3">Leyenda 3</option>
+                        </optgroup>
+                        <optgroup label="Clase Mundial">
+                            <option value="clase_mundial">Todo Clase Mundial</option>
+                            <option value="clase_mundial_1">Clase Mundial 1</option>
+                            <option value="clase_mundial_2">Clase Mundial 2</option>
+                            <option value="clase_mundial_3">Clase Mundial 3</option>
+                        </optgroup>
+                        <option value="salon_fama">Salón de la Fama</option>
+                    </select>
+                </label>
+                </label>
+                <label class="field-help">Ordenar por
+                    <select id="mk-order">
+                        <option value="value-desc">Mayor valor</option><option value="value-asc">Menor valor</option>
+                        <option value="goals-desc">Más goles</option><option value="name-asc">Nombre A–Z</option>
+                    </select>
+                </label>
+            </aside>
+
+            <div>
+                <div class="card" style="display:flex;justify-content:space-between;align-items:center;padding:16px 20px;">
+                    <h3>Jugadores Registrados</h3>
+                    <span class="pill-badge" id="market-total-badge">0 jugadores</span>
+                </div>
+                <div id="market-players-grid" class="market-grid"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 5. PREMIOS / BALÓN DE ORO (GALA NEGRO Y DORADO) -->
+    <section id="view-premios" class="view-section" hidden>
+        <div class="premios-stage" data-aos="fade-up">
+            <div class="premios-hero">
+                <span class="premios-hero-tag">RANKINGS EN VIVO</span>
+                <small style="color:#d6b75c;font-weight:800;letter-spacing:.14em;">LA LIGA ILEGAL SOCCER · PREMIOS OFICIALES</small>
+                <h2>PREMIOS DE LA TEMPORADA</h2>
+                <img src="https://qlmebpkjdosdzdudmunp.supabase.co/storage/v1/object/public/previews/1770271611836-balon-de-oro-preview.png" alt="Balón de Oro">
+            </div>
+
+            <div class="premios-tabs" id="awards-tabs">
+                <button class="premios-tab-btn active" data-award="balon"><i data-lucide="trophy"></i> Balón de Oro</button>
+                <button class="premios-tab-btn" data-award="bota"><i data-lucide="target"></i> Bota de Oro</button>
+                <button class="premios-tab-btn" data-award="plata"><i data-lucide="sparkles"></i> Bota de Plata</button>
+                <button class="premios-tab-btn" data-award="guante"><i data-lucide="hand"></i> Guante de Oro</button>
+                <button class="premios-tab-btn" data-award="equipo"><i data-lucide="shield"></i> Mejor Equipo</button>
+            </div>
+
+            <div class="premios-inner-card">
+                <div class="premios-card-header">
+                    <div>
+                        <h3 id="award-card-title">Balón de Oro</h3>
+                        <small id="award-card-subtitle" style="color:#c7b88d;">Mejor jugador de la temporada</small>
+                    </div>
+                    <button type="button" class="premios-criterios-toggle" id="btn-toggle-criterios"><i data-lucide="info"></i> Criterios</button>
+                </div>
+                <div id="premios-criterios-box" class="premios-criterios-box" hidden></div>
+                <div id="awards-leader"></div>
+                <div id="awards-list" style="display:grid;gap:8px;"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 6. NOTICIAS -->
+    <section id="view-noticias" class="view-section" hidden>
+        <div class="card" data-aos="fade-up">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
+                <h2>Noticias y Avisos</h2>
+                <div style="display:flex;gap:6px;" id="news-filters">
+                    <button type="button" class="btn sm" data-nfilter="todas">Todas</button>
+                    <button type="button" class="btn sec sm" data-nfilter="noticia">Noticias</button>
+                    <button type="button" class="btn sec sm" data-nfilter="aviso">Avisos</button>
+                </div>
+            </div>
+            <form id="news-admin-form" class="card" style="background:var(--bg-subcard);" hidden>
+                <h3 style="margin-bottom:10px;">Publicar comunicado</h3>
+                <div class="form-grid-2">
+                    <label>Tipo <select id="n-type"><option value="noticia">Noticia</option><option value="aviso">Aviso</option></select></label>
+                    <label>Título <input id="n-title" required maxlength="120"></label>
+                    <label style="grid-column:1/-1;">Contenido <textarea id="n-body" rows="3" required></textarea></label>
+                    <label>Imagen URL <input id="n-img" placeholder="https://..."></label>
+                    <label>Subir imagen (Cloudinary) <input id="n-file" type="file" accept="image/*"></label>
+                    <label style="display:flex;align-items:center;gap:8px;"><input id="n-pin" type="checkbox"> Destacar arriba</label>
+                </div>
+                <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
+                    <button type="button" id="btn-upload-news-img" class="btn sec">Subir imagen</button>
+                    <button type="submit" class="btn">Publicar</button>
+                </div>
+            </form>
+            <div id="news-feed" class="news-magazine-grid"></div>
+        </div>
+    </section>
+
+    <!-- 7. AMISTOSOS (PÚBLICO SOLO CONSULTA / MARCADOR) -->
+    <section id="view-amistosos" class="view-section" hidden>
+        <div class="card has-red-hero" data-aos="fade-up">
+            <div class="section-red-hero">
+                <span class="section-red-hero-kicker">LA LIGA ILEGAL SOCCER / AMISTOSOS</span>
+                <h2>Partidos amistosos</h2>
+                <p>Partidos entre equipos de todas las divisiones · No suman puntos ni estadísticas oficiales.</p>
+                <div class="hero-tabs-grid" id="amis-filters">
+                    <button type="button" class="hero-tab-card active" data-afilter="PENDING">Programados</button>
+                    <button type="button" class="hero-tab-card" data-afilter="PLAYED">Finalizados</button>
+                    <button type="button" class="hero-tab-card" data-afilter="ALL">Historial</button>
+                </div>
+            </div>
+            <div class="card-body-pad">
+                <div id="amistosos-list" class="matches-grid"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 8. PANEL ADMIN MODULAR -->
+    <section id="view-admin" class="view-section" hidden>
+        <div class="sub-tabs" id="admin-subtabs">
+            <button class="tab-btn active" data-atab="clubs">Clubes</button>
+            <button class="tab-btn" data-atab="divisions">Divisiones</button>
+            <button class="tab-btn" data-atab="competitions">Competiciones y Temas</button>
+            <button class="tab-btn" data-atab="rules">Clasificación</button>
+            <button class="tab-btn" data-atab="amistosos">Amistosos</button>
+            <button class="tab-btn" data-atab="economy">Economía</button>
+            <button class="tab-btn" data-atab="config">Configuración</button>
+            <button class="tab-btn" data-atab="backup">Respaldo y Reinicio</button>
+        </div>
+
+        <div id="atab-clubs" class="card"></div>
+        <div id="atab-divisions" class="card" hidden></div>
+        <div id="atab-competitions" class="card" hidden></div>
+        <div id="atab-rules" class="card" hidden></div>
+        <div id="atab-amistosos" class="card" hidden></div>
+        <div id="atab-economy" class="card" hidden></div>
+        <div id="atab-config" class="card" hidden></div>
+        <div id="atab-backup" class="card" hidden></div>
+    </section>
+</main>
+
+<footer class="liga-footer">
+    <strong>LA LIGA ILEGAL SOCCER</strong> · Illegal Soccer (Roblox)
+</footer>
+
+<div id="auth-modal" class="modal-overlay">
+    <div class="modal-content" style="max-width:420px;">
+        <button class="modal-close" id="close-auth-modal">&times;</button>
+        <h3 id="auth-modal-title">Acceso</h3>
+        <form id="auth-form" style="display:grid;gap:10px;">
+            <input id="auth-email" type="email" placeholder="Correo Firebase" required>
+            <input id="auth-pass" type="password" placeholder="Contraseña" required>
+            <button type="submit" class="btn">Entrar</button>
+        </form>
+    </div>
+</div>
+
+<div id="team-modal" class="modal-overlay">
+    <div class="modal-content">
+        <button class="modal-close" id="close-team-modal">&times;</button>
+        <div id="team-modal-body"></div>
+    </div>
+</div>
+
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+<script src="https://unpkg.com/aos@2.3.1/dist/aos.js"></script>
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>

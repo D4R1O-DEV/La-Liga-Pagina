@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>W4 · Ligas y Torneos Modulares</title>
+    <style>
+        body { font-family: system-ui, sans-serif; background: #0b1019; color: #f1f5f9; margin: 0; padding: 20px; }
+        .wrap { max-width: 1280px; margin: 0 auto; display: grid; gap: 18px; }
+        .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 18px; }
+        .blocks-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+        .card { background: #17202d; border: 1px solid #344154; border-radius: 12px; padding: 18px; display: grid; gap: 12px; align-content: start; }
+        .comp-block { background: #101827; border: 1px solid #2b384b; border-top: 4px solid #ee1d23; border-radius: 10px; padding: 14px; display: grid; gap: 8px; cursor: pointer; }
+        .comp-block.active { box-shadow: 0 0 0 2px #fff; }
+        .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+        label { display: grid; gap: 4px; font-size: 12px; color: #cbd5e1; font-weight: 700; flex: 1; min-width: 120px; }
+        input, select { padding: 8px 10px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; font: inherit; }
+        button { padding: 8px 12px; border: 0; border-radius: 8px; font-weight: 700; cursor: pointer; background: #ee1d23; color: #fff; }
+        button.sec { background: #253347; }
+        button.sm { padding: 5px 9px; font-size: 12px; }
+        .badge { display: inline-block; padding: 3px 8px; border-radius: 99px; font-size: 11px; font-weight: 700; background: #253347; }
+        .ok { color: #34d399; }
+        .err { background: #450a0a; border: 1px solid #ef4444; color: #fecaca; padding: 10px; border-radius: 8px; font-size: 13px; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        th, td { padding: 9px 8px; border-bottom: 1px solid #2b384b; text-align: center; }
+        th:nth-child(2), td:nth-child(2) { text-align: left; }
+        .match { background: #101827; border: 1px solid #2b384b; border-radius: 10px; padding: 12px; display: grid; gap: 8px; }
+        .score-box { width: 46px; text-align: center; font-weight: 800; }
+        .inc-box { background: #0b111c; border: 1px dashed #475569; border-radius: 8px; padding: 10px; display: grid; gap: 8px; }
+        .bracket-grid { display: flex; gap: 18px; overflow-x: auto; padding: 10px 0; align-items: stretch; }
+        .bracket-col { min-width: 300px; flex: 1; display: flex; flex-direction: column; justify-content: space-around; gap: 14px; }
+        .bracket-col h4 { margin: 0 0 6px; text-align: center; color: #93c5fd; border-bottom: 1px solid #344154; padding-bottom: 6px; }
+        .champ-box { background: #1e293b; border: 2px solid #f59e0b; border-radius: 12px; padding: 16px; text-align: center; }
+    </style>
+</head>
+<body>
+<div class="wrap">
+    <div class="card">
+        <h1>Módulo W4 · Ligas, Torneos Modulares, Clasificación e Incidencias</h1>
+        <div class="row">
+            <span id="auth-status">Comprobando sesión...</span>
+            <input id="email" type="email" placeholder="Correo Admin / Staff">
+            <input id="password" type="password" placeholder="Contraseña">
+            <button id="btn-login">Entrar</button>
+            <button id="btn-logout" class="sec" hidden>Salir</button>
+            <select id="season-select" style="margin-left:auto;"></select>
+        </div>
+        <div id="feedback"></div>
+    </div>
+
+    <!-- BLOQUES DINÁMICOS -->
+    <div class="card">
+        <div class="row" style="justify-content:space-between;">
+            <h2>Ligas y Competiciones (Bloques Dinámicos)</h2>
+            <div id="unlinked-divs" class="row"></div>
+        </div>
+        <div id="comp-blocks" class="blocks-grid"></div>
+    </div>
+
+    <!-- DETALLE DE LA COMPETICIÓN SELECCIONADA -->
+    <div id="comp-detail" class="card" hidden>
+        <div class="row" style="justify-content:space-between;">
+            <div>
+                <h2 id="detail-title">Competición</h2>
+                <div id="detail-meta" style="font-size:12px;color:#94a3b8;"></div>
+            </div>
+            <div class="row">
+                <button id="btn-import-qual" class="sec sm">Importar clasificados (Reglas)</button>
+                <button id="btn-gen-comp" class="sm">Generar Fixture / Cuadro</button>
+            </div>
+        </div>
+
+        <div class="row" id="detail-participants"></div>
+        <div class="row">
+            <select id="add-comp-team-sel" style="max-width:260px;"></select>
+            <button id="btn-add-comp-team" class="sec sm">+ Inscribir Club</button>
+        </div>
+
+        <div id="detail-prizes" style="font-size:12px;"></div>
+        <div id="detail-qualifiers" style="font-size:12px;"></div>
+
+        <div id="standings-section">
+            <h3>Tabla / Posiciones</h3>
+            <div id="detail-legend" class="row"></div>
+            <div style="overflow-x:auto;">
+                <table>
+                    <thead><tr><th>#</th><th>Club</th><th>PTS</th><th>PJ</th><th>Rest.</th><th>PG</th><th>PE</th><th>PP</th><th>GF</th><th>GC</th><th>DG</th></tr></thead>
+                    <tbody id="detail-standings"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <div id="bracket-section" hidden>
+            <h3>Cuadro de Eliminación Directa</h3>
+            <div id="detail-bracket" class="bracket-grid"></div>
+        </div>
+
+        <div id="matches-section">
+            <div class="row" style="justify-content:space-between;">
+                <h3>Partidos e Incidencias por Jugador</h3>
+                <select id="detail-stage-filter"></select>
+            </div>
+            <div id="detail-matches" style="display:grid; gap:10px;"></div>
+        </div>
+
+    <!-- PANEL ADMIN: CREAR TORNEO Y REGLAS -->
+    <div class="grid-2">
+        <div class="card">
+            <h2>Crear Torneo / Competición Modular</h2>
+            <form id="comp-form" class="grid-2" style="grid-template-columns:1fr 1fr; gap:10px;">
+                <label>Nombre <input id="c-name" required placeholder="Ej. Champions League"></label>
+                <label>Tipo
+                    <select id="c-type"><option value="CUP">Copa (CUP)</option><option value="LEAGUE">Liga (LEAGUE)</option></select>
+                </label>
+                <label>Formato
+                    <select id="c-format">
+                        <option value="KNOCKOUT">Eliminación Directa (KNOCKOUT)</option>
+                        <option value="ROUND_ROBIN">Todos contra todos (ROUND_ROBIN)</option>
+                        <option value="GROUP_AND_KNOCKOUT">Grupos + Eliminación</option>
+                    </select>
+                </label>
+                <label>Cupos máximos <input id="c-max" type="number" min="2" value="8" required></label>
+                <label>Tema
+                    <select id="c-theme">
+                        <option value="champions">champions</option>
+                        <option value="europa">europa</option>
+                        <option value="laliga">laliga</option>
+                        <option value="custom-cup">custom-cup</option>
+                    </select>
+                </label>
+                <label>Bono ingreso (€) <input id="c-ingreso" type="number" min="0" value="20000000"></label>
+                <label>Máximo Campeón (€) <input id="c-max-prize" type="number" min="0" value="50000000"></label>
+                <label>Variable control (0..1) <input id="c-factor" type="number" step="0.05" min="0" max="1" value="0.6"></label>
+                <label>Premio Victoria (€) <input id="c-win" type="number" min="0" value="2000000"></label>
+                <label>Premio Empate (€) <input id="c-draw" type="number" min="0" value="1000000"></label>
+                <label style="grid-column:1/-1; display:flex; align-items:center; gap:8px;">
+                    <input id="c-double" type="checkbox"> Ida y vuelta
+                </label>
+                <div id="prize-preview" style="grid-column:1/-1;font-size:12px;color:#93c5fd;"></div>
+                <button type="submit" style="grid-column:1/-1;">+ Crear Competición</button>
+            </form>
+        </div>
+
+        <div class="card">
+            <h2>Reglas de Clasificación (<code>qualification_rules</code>)</h2>
+            <form id="qrule-form" class="grid-2" style="grid-template-columns:1fr 1fr; gap:10px;">
+                <label>Origen <select id="q-source" required></select></label>
+                <label>Destino <select id="q-target" required></select></label>
+                <label>Puesto desde <input id="q-from" type="number" min="1" value="1" required></label>
+                <label>Puesto hasta <input id="q-to" type="number" min="1" value="4" required></label>
+                <label>Color zona <input id="q-color" type="color" value="#2878ff" style="height:38px;"></label>
+                <label>Etiqueta <input id="q-label" placeholder="Ej. Champions"></label>
+                <button type="submit" style="grid-column:1/-1;">+ Guardar Regla</button>
+            </form>
+            <div id="qrules-list" style="display:grid; gap:8px;"></div>
+        </div>
+    </div>
+</div>
+
+<script type="module">
+    import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+    import { auth } from "./js/firebase.js";
+    import { getUserRole, isAdminRole, isStaffOrAdminRole } from "./js/config.js";
+    import { calculateDynamicPrizes, calculateKnockoutPrizes } from "./js/models/schema.js";
+    import { subscribeTeams, subscribeJugadores } from "./js/modules/teams.js";
+    import { subscribeSeasons, subscribeDivisions } from "./js/modules/divisions.js";
+    import { subscribeMatchesByCompetition, recordMatchResult } from "./js/modules/matches.js";
+    import { subscribeCompetitionStandings, sortStandingsRows } from "./js/modules/standings.js";
+    import {
+        subscribeCompetitions, createCompetition, syncDivisionAsLeagueCompetition,
+        addParticipantToCompetition, removeParticipantFromCompetition, generateCompetitionFixtures
+    } from "./js/modules/competitions.js";
+    import {
+        subscribeQualificationRules, createQualificationRule, deleteQualificationRule, resolveQualifiedTeams
+    } from "./js/modules/qualificationRules.js";
+
+    let seasonId = "";
+    let teamsMap = new Map();
+    let jugadoresMap = new Map();
+    let divisions = [];
+    let competitions = [];
+    let qRules = [];
+    let activeCompId = "";
+    let detailMatches = [];
+    let detailStats = [];
+    let allStatsMap = new Map();
+    let unsubsSeason = [];
+    let unsubDetail = [];
+    const openInc = new Set();
+
+    const fb = document.getElementById("feedback");
+    const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    const eur = n => `${Number(n || 0).toLocaleString("es-ES")} €`;
+    const show = (msg, err = false) => { fb.className = err ? "err" : "ok"; fb.textContent = msg; };
+
+    onAuthStateChanged(auth, user => {
+        const role = getUserRole(user?.uid);
+        document.getElementById("auth-status").textContent = user ? `${user.email} (${role})` : "Sin sesión";
+        document.getElementById("btn-login").hidden = Boolean(user);
+        document.getElementById("btn-logout").hidden = !user;
+        document.getElementById("email").hidden = Boolean(user);
+        document.getElementById("password").hidden = Boolean(user);
+    });
+    document.getElementById("btn-login").onclick = async () => {
+        try { await signInWithEmailAndPassword(auth, document.getElementById("email").value.trim(), document.getElementById("password").value); show("Sesión iniciada."); }
+        catch (e) { show(e.message, true); }
+    };
+    document.getElementById("btn-logout").onclick = () => signOut(auth);
+
+    function updatePrizePreview() {
+        try {
+            const format = document.getElementById("c-format").value;
+            const max = Number(document.getElementById("c-max-prize").value) || 0;
+            const factor = Number(document.getElementById("c-factor").value) || 0;
+            const count = Number(document.getElementById("c-max").value) || 4;
+            if (format === "ROUND_ROBIN") {
+                const list = calculateDynamicPrizes({ maxCampeon: max, factorControl: factor, count });
+                document.getElementById("prize-preview").textContent = "Reparto por puesto: " + list.map((v, i) => `${i+1}.º ${eur(v)}`).join(" | ");
+            } else {
+                const list = calculateKnockoutPrizes({ maxCampeon: max, factorControl: factor, teamCount: count });
+                document.getElementById("prize-preview").textContent = "Reparto por ronda: " + list.map(r => `${r.stage}: ${eur(r.amount)}`).join(" | ");
+            }
+        } catch (e) { document.getElementById("prize-preview").textContent = e.message; }
+    }
+    ["c-format", "c-max-prize", "c-factor", "c-max"].forEach(id => {
+        document.getElementById(id).addEventListener("input", updatePrizePreview);
+        document.getElementById(id).addEventListener("change", updatePrizePreview);
+    });
+    updatePrizePreview();
+
+    document.getElementById("comp-form").onsubmit = async e => {
+        e.preventDefault();
+        try {
+            if (!isAdminRole(getUserRole(auth.currentUser?.uid))) throw new Error("Requiere Admin.");
+            const created = await createCompetition({
+                seasonId,
+                name: document.getElementById("c-name").value,
+                type: document.getElementById("c-type").value,
+                format: document.getElementById("c-format").value,
+                maxParticipants: Number(document.getElementById("c-max").value),
+                themeSlug: document.getElementById("c-theme").value,
+                isDoubleRound: document.getElementById("c-double").checked,
+                premios: {
+                    porIngreso: Number(document.getElementById("c-ingreso").value),
+                    maxCampeon: Number(document.getElementById("c-max-prize").value),
+                    factorControl: Number(document.getElementById("c-factor").value),
+                    victoria: Number(document.getElementById("c-win").value),
+                    empate: Number(document.getElementById("c-draw").value)
+                }
+            });
+            e.target.reset();
+            updatePrizePreview();
+            activeCompId = created.id;
+            show(`Competición "${created.name}" creada.`);
+        } catch (err) { show(err.message, true); }
+    };
+
+    document.getElementById("qrule-form").onsubmit = async e => {
+        e.preventDefault();
+        try {
+            if (!isAdminRole(getUserRole(auth.currentUser?.uid))) throw new Error("Requiere Admin.");
+            const srcId = document.getElementById("q-source").value;
+            const srcComp = competitions.find(c => c.id === srcId);
+            await createQualificationRule({
+                seasonId,
+                sourceCompetitionId: srcId,
+                sourceDivisionId: srcComp?.divisionId || null,
+                targetCompetitionId: document.getElementById("q-target").value,
+                rankFrom: Number(document.getElementById("q-from").value),
+                rankTo: Number(document.getElementById("q-to").value),
+                badgeColor: document.getElementById("q-color").value,
+                label: document.getElementById("q-label").value
+            });
+            show("Regla de clasificación guardada.");
+        } catch (err) { show(err.message, true); }
+    };
+
+    function renderBlocks() {
+        // Divisiones de W2 aún no promovidas a competition
+        const unlinked = divisions.filter(d => !competitions.some(c => c.id === (d.competitionId || d.id)));
+        document.getElementById("unlinked-divs").innerHTML = unlinked.map(d =>
+            `<button class="sec sm" data-sync-div="${esc(d.id)}">+ Mostrar división "${esc(d.name)}" aquí</button>`
+        ).join("");
+        document.querySelectorAll("[data-sync-div]").forEach(btn => {
+            btn.onclick = async () => {
+                try {
+                    if (!isAdminRole(getUserRole(auth.currentUser?.uid))) throw new Error("Requiere Admin.");
+                    const div = divisions.find(d => d.id === btn.dataset.syncDiv);
+                    const c = await syncDivisionAsLeagueCompetition({ division: div });
+                    activeCompId = c.id;
+                    show(`División "${div.name}" vinculada como bloque de competición.`);
+                } catch (e) { show(e.message, true); }
+            };
+        });
+
+        const colors = { champions: "#0404E2", europa: "#F05B21", laliga: "#EE1D23", "custom-cup": "#8B5CF6" };
+        document.getElementById("comp-blocks").innerHTML = competitions.map(c => {
+            const count = (c.participantTeamIds || []).length;
+            const cap = c.maxParticipants || "∞";
+            return `
+                <div class="comp-block ${c.id === activeCompId ? "active" : ""}" style="border-top-color:${colors[c.themeSlug] || "#ee1d23"};" data-open-comp="${esc(c.id)}">
+                    <div class="row" style="justify-content:space-between;">
+                        <strong>${esc(c.name)}</strong>
+                        <span class="badge">${esc(c.type)}</span>
+                    </div>
+                    <div style="font-size:12px;color:#94a3b8;">${esc(c.format)} · ${count}/${cap} clubes · Tema: ${esc(c.themeSlug)}</div>
+                    <div style="font-size:12px;">Campeón: <strong>${eur(c.premios?.maxCampeon)}</strong> · Ingreso: <strong>${eur(c.premios?.porIngreso)}</strong></div>
+                </div>
+            `;
+        }).join("") || "<p>Crea tu primera competición o vincula una división de W2.</p>";
+
+        document.querySelectorAll("[data-open-comp]").forEach(el => {
+            el.onclick = () => selectCompetition(el.dataset.openComp);
+        });
+
+        const opts = competitions.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
+        document.getElementById("q-source").innerHTML = opts;
+        document.getElementById("q-target").innerHTML = opts;
+    }
+
+    function renderRules() {
+        const compMap = new Map(competitions.map(c => [c.id, c]));
+        document.getElementById("qrules-list").innerHTML = qRules.map(r => `
+            <div class="row" style="justify-content:space-between;background:#101827;padding:8px 10px;border-radius:8px;border-left:4px solid ${esc(r.badgeColor)};">
+                <span style="font-size:12px;"><strong>${esc(compMap.get(r.sourceCompetitionId)?.name || r.sourceCompetitionId)}</strong> (${r.rankFrom}.º–${r.rankTo}.º) → <strong>${esc(compMap.get(r.targetCompetitionId)?.name || r.targetCompetitionId)}</strong> ${r.label ? `· ${esc(r.label)}` : ""}</span>
+                <button class="sec sm" data-del-qrule="${esc(r.id)}">×</button>
+            </div>
+        `).join("") || '<span style="font-size:12px;color:#94a3b8;">Sin reglas configuradas.</span>';
+
+        document.querySelectorAll("[data-del-qrule]").forEach(btn => {
+            btn.onclick = async () => {
+                try {
+                    if (!isAdminRole(getUserRole(auth.currentUser?.uid))) throw new Error("Requiere Admin.");
+                    await deleteQualificationRule(btn.dataset.delQrule);
+                    show("Regla eliminada.");
+                } catch (e) { show(e.message, true); }
+            };
+        });
+    }
+
+    function renderDetail() {
+        const comp = competitions.find(c => c.id === activeCompId);
+        const panel = document.getElementById("comp-detail");
+        if (!comp) { panel.hidden = true; return; }
+        panel.hidden = false;
+
+        document.getElementById("detail-title").textContent = comp.name;
+        document.getElementById("detail-meta").textContent = `${comp.type} · ${comp.format} · ${comp.isDoubleRound ? "Ida y vuelta" : "Partido único"} · Tema: ${comp.themeSlug}`;
+
+        const parts = comp.participantTeamIds || [];
+        document.getElementById("detail-participants").innerHTML = parts.map(tid => `
+            <span class="badge">${esc(teamsMap.get(tid)?.name || tid)}
+                <button class="sm" style="background:transparent;padding:0 4px;" data-rem-part="${esc(tid)}">×</button>
+            </span>
+        `).join("") || '<span style="color:#94a3b8;font-size:12px;">Sin participantes inscritos.</span>';
+
+        document.querySelectorAll("[data-rem-part]").forEach(btn => {
+            btn.onclick = async () => {
+                try {
+                    if (!isAdminRole(getUserRole(auth.currentUser?.uid))) throw new Error("Requiere Admin.");
+                    await removeParticipantFromCompetition({ competitionId: comp.id, teamId: btn.dataset.remPart });
+                    show("Club retirado y presupuesto ajustado.");
+                } catch (e) { show(e.message, true); }
+            };
+        });
+
+        const availTeams = [...teamsMap.values()].filter(t => !parts.includes(t.id));
+        document.getElementById("add-comp-team-sel").innerHTML = availTeams.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("");
+
+        const pr = comp.premios || {};
+        const prizeText = pr.porRonda?.length
+            ? pr.porRonda.map(r => `${r.stage}: ${eur(r.amount)}`).join(" | ")
+            : (pr.porPuesto || []).slice(0, 6).map((v, i) => `${i+1}.º: ${eur(v)}`).join(" | ");
+        document.getElementById("detail-prizes").innerHTML = `<strong>Premios:</strong> Ingreso ${eur(pr.porIngreso)} · Victoria ${eur(pr.victoria)} · Empate ${eur(pr.empate)}<br>${esc(prizeText)}`;
+
+        // Clasificados en vivo según qualification_rules
+        const compMap = new Map(competitions.map(c => [c.id, c]));
+        const resolved = resolveQualifiedTeams({ targetCompetitionId: comp.id, rules: qRules, statsByCompetition: allStatsMap, competitionsMap: compMap, teamsMap });
+        document.getElementById("detail-qualifiers").innerHTML = resolved.qualified.length
+            ? `<strong>Clasificados al momento (${resolved.qualified.length}):</strong> ` + resolved.qualified.map(q => `<span class="badge" style="border-left:3px solid ${esc(q.badgeColor)};">${q.rank}.º ${esc(q.teamName)} (${esc(q.sourceName)})</span>`).join(" ")
+            : "";
+
+        // Tabla con bordes de zona desde qualification_rules salientes
+        const outgoingRules = qRules.filter(r => r.sourceCompetitionId === comp.id);
+        document.getElementById("detail-legend").innerHTML = outgoingRules.map(r => {
+            const targetName = compMap.get(r.targetCompetitionId)?.name || r.targetCompetitionId;
+            return `<span class="badge" style="border-left:4px solid ${esc(r.badgeColor)};">${r.rankFrom}.º–${r.rankTo}.º ${esc(r.label || targetName)}</span>`;
+        }).join("");
+
+        const sorted = sortStandingsRows(detailStats, teamsMap);
+        document.getElementById("detail-standings").innerHTML = sorted.map((r, i) => {
+            const pos = i + 1;
+            const zone = outgoingRules.find(z => pos >= Number(z.rankFrom) && pos <= Number(z.rankTo));
+            const borderStyle = zone ? `border-left:4px solid ${esc(zone.badgeColor)};` : "";
+            return `
+                <tr>
+                    <td style="${borderStyle}"><strong>${pos}</strong></td>
+                    <td>${esc(r.teamName)}</td>
+                    <td><strong>${r.points}</strong></td>
+                    <td>${r.playedMatches}</td>
+                    <td>${r.remainingMatches}</td>
+                    <td>${r.wins}</td><td>${r.draws}</td><td>${r.losses}</td>
+                    <td>${r.goalsFor}</td><td>${r.goalsAgainst}</td>
+                    <td>${r.goalDiff > 0 ? "+" + r.goalDiff : r.goalDiff}</td>
+                </tr>
+            `;
+        }).join("") || '<tr><td colspan="11">Sin tabla generada aún.</td></tr>';
+
+        // Partidos + Incidencias
+       const isKnockout = comp.format === "KNOCKOUT";
+        document.getElementById("standings-section").hidden = isKnockout;
+        document.getElementById("bracket-section").hidden = !isKnockout;
+        document.getElementById("matches-section").hidden = isKnockout;
+
+        if (isKnockout) {
+            renderKnockoutBracket();
+        } else {
+            const stages = [...new Set(detailMatches.map(m => `${m.stage} (J${m.matchday})`))];
+            const stageSel = document.getElementById("detail-stage-filter");
+            const prevStage = stageSel.value;
+            stageSel.innerHTML = `<option value="">Todas las jornadas/fases</option>` + stages.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join("");
+            if (stages.includes(prevStage)) stageSel.value = prevStage;
+            stageSel.onchange = renderMatchesList;
+            renderMatchesList();
+        }
+    }
+
+    function playerOptionsForTeams(homeId, awayId, selectedTeamId, selectedJugadorId) {
+        const team = teamsMap.get(selectedTeamId);
+        const ids = team?.playerIds || [];
+        return ids.map(pid => {
+            const j = jugadoresMap.get(pid);
+            const name = j ? `${j.apodo || j.robloxUser} (${j.posicion})` : pid;
+            return `<option value="${esc(pid)}" ${pid === selectedJugadorId ? "selected" : ""}>${esc(name)}</option>`;
+        }).join("") || '<option value="">Sin jugadores asignados</option>';
+    }
+
+    function buildMatchCardHtml(m) {
+        const hName = m.homeTeamId === "TBD" ? "Por definir" : (teamsMap.get(m.homeTeamId)?.name || m.homeTeamId);
+        const aName = m.awayTeamId === "TBD" ? "Por definir" : (teamsMap.get(m.awayTeamId)?.name || m.awayTeamId);
+        const readyTeams = m.homeTeamId !== "TBD" && m.awayTeamId !== "TBD";
+        const isTied = m.status === "PLAYED" && m.homeScore !== null && m.homeScore === m.awayScore;
+        const incOpen = openInc.has(m.id);
+        const evs = Array.isArray(m.events) ? m.events : [];
+
+        const incRows = evs.map(ev => `
+            <div class="row inc-row">
+                <select class="inc-team" data-mid="${esc(m.id)}">
+                    <option value="${esc(m.homeTeamId)}" ${ev.teamId === m.homeTeamId ? "selected" : ""}>${esc(hName)}</option>
+                    <option value="${esc(m.awayTeamId)}" ${ev.teamId === m.awayTeamId ? "selected" : ""}>${esc(aName)}</option>
+                </select>
+                <select class="inc-player">${playerOptionsForTeams(m.homeTeamId, m.awayTeamId, ev.teamId, ev.jugadorId)}</select>
+                ⚽<input class="inc-g score-box" type="number" min="0" value="${ev.goles || 0}">
+                🎯<input class="inc-a score-box" type="number" min="0" value="${ev.asistencias || 0}">
+                🧤<input class="inc-s score-box" type="number" min="0" value="${ev.paradas || 0}">
+                <button type="button" class="sec sm" onclick="this.closest('.inc-row').remove()">×</button>
+            </div>
+        `).join("");
+
+        const evSummary = evs.length
+            ? evs.map(ev => {
+                const j = jugadoresMap.get(ev.jugadorId);
+                return `<span class="badge">${esc(j?.apodo || j?.robloxUser || ev.jugadorId)}: ⚽${ev.goles} 🎯${ev.asistencias} 🧤${ev.paradas}</span>`;
+            }).join(" ")
+            : '<span style="color:#94a3b8;font-size:11px;">Sin incidencias</span>';
+
+        return `
+            <div class="match" data-match-box="${esc(m.id)}">
+                <div class="row" style="justify-content:space-between;">
+                    <span><strong>${esc(hName)}</strong> vs <strong>${esc(aName)}</strong></span>
+                    <span class="badge">${esc(m.stage)}${m.leg > 1 ? " · Vuelta" : ""} · ${esc(m.status)}</span>
+                </div>
+                <div class="row">
+                    <input class="score-box" type="number" min="0" data-hs="${esc(m.id)}" value="${m.homeScore ?? ""}" ${!readyTeams ? "disabled" : ""}>
+                    <span>:</span>
+                    <input class="score-box" type="number" min="0" data-as="${esc(m.id)}" value="${m.awayScore ?? ""}" ${!readyTeams ? "disabled" : ""}>
+                    ${isTied ? `<select data-pen="${esc(m.id)}">
+                        <option value="">Ganador penales...</option>
+                        <option value="${esc(m.homeTeamId)}" ${m.winnerTeamId === m.homeTeamId ? "selected" : ""}>Gana ${esc(hName)}</option>
+                        <option value="${esc(m.awayTeamId)}" ${m.winnerTeamId === m.awayTeamId ? "selected" : ""}>Gana ${esc(aName)}</option>
+                    </select>` : ""}
+                    <button class="sm" data-save-match="${esc(m.id)}" ${!readyTeams ? "disabled" : ""}>Guardar</button>
+                    <button class="sec sm" data-wo="${esc(m.id)}|HOME" ${!readyTeams ? "disabled" : ""}>WO L</button>
+                    <button class="sec sm" data-wo="${esc(m.id)}|AWAY" ${!readyTeams ? "disabled" : ""}>WO V</button>
+                    <button class="sec sm" data-toggle-inc="${esc(m.id)}" ${!readyTeams ? "disabled" : ""}>Inc. (${evs.length})</button>
+                    <button class="sec sm" data-reset-match="${esc(m.id)}">Anular</button>
+                </div>
+                <div class="row">${evSummary}</div>
+                <div class="inc-box" ${incOpen ? "" : "hidden"} data-inc-box="${esc(m.id)}">
+                    <div class="inc-rows" data-inc-rows="${esc(m.id)}">${incRows}</div>
+                    <div class="row">
+                        <button type="button" class="sec sm" data-add-inc="${esc(m.id)}">+ Agregar jugador a incidencias</button>
+                        <button type="button" class="sm" data-save-inc="${esc(m.id)}">Guardar resultado + incidencias</button>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    function renderKnockoutBracket() {
+        const container = document.getElementById("detail-bracket");
+        if (!detailMatches.length) {
+            container.innerHTML = "<p>Pulsa «Generar Fixture / Cuadro» para crear las llaves eliminatorias.</p>";
+            return;
+        }
+        const stageOrder = ["DIECISEISAVOS", "OCTAVOS", "CUARTOS", "SEMIFINAL", "FINAL"];
+        const extraStages = [...new Set(detailMatches.map(m => m.stage))].filter(s => !stageOrder.includes(s));
+        const presentStages = [...extraStages, ...stageOrder.filter(st => detailMatches.some(m => m.stage === st))];
+
+        const colsHtml = presentStages.map(stage => {
+            const stageMatches = detailMatches.filter(m => m.stage === stage);
+            return `
+                <div class="bracket-col">
+                    <h4>${esc(stage)}</h4>
+                    ${stageMatches.map(buildMatchCardHtml).join("")}
+                </div>
+            `;
+        }).join("");
+
+        const finalMatch = detailMatches.find(m => m.stage === "FINAL");
+        const champId = finalMatch?.winnerTeamId || null;
+        const champName = champId ? (teamsMap.get(champId)?.name || champId) : "Por definir";
+
+        container.innerHTML = colsHtml + `
+            <div class="bracket-col" style="min-width:220px;">
+                <h4>CAMPEÓN</h4>
+                <div class="champ-box">
+                    <div style="font-size:28px;">🏆</div>
+                    <strong>${esc(champName)}</strong>
+                </div>
+            </div>
+        `;
+        bindMatchCardEvents();
+    }
+
+    function renderMatchesList() {
+        const filter = document.getElementById("detail-stage-filter").value;
+        const list = detailMatches.filter(m => !filter || `${m.stage} (J${m.matchday})` === filter);
+        document.getElementById("detail-matches").innerHTML = list.map(buildMatchCardHtml).join("") || "<p>Sin partidos generados.</p>";
+        bindMatchCardEvents();
+    }
+
+function bindMatchCardEvents() {
+        document.querySelectorAll("[data-toggle-inc]").forEach(b => {
+            b.onclick = () => {
+                const id = b.dataset.toggleInc;
+                if (openInc.has(id)) openInc.delete(id); else openInc.add(id);
+                renderDetail();
+            };
+        });
+        document.querySelectorAll("[data-add-inc]").forEach(b => {
+            b.onclick = () => {
+                const id = b.dataset.addInc;
+                const m = detailMatches.find(x => x.id === id);
+                if (!m || m.homeTeamId === "TBD" || m.awayTeamId === "TBD") return;
+                const hName = teamsMap.get(m.homeTeamId)?.name || m.homeTeamId;
+                const aName = teamsMap.get(m.awayTeamId)?.name || m.awayTeamId;
+                const row = document.createElement("div");
+                row.className = "row inc-row";
+                row.innerHTML = `
+                    <select class="inc-team">
+                        <option value="${esc(m.homeTeamId)}">${esc(hName)}</option>
+                        <option value="${esc(m.awayTeamId)}">${esc(aName)}</option>
+                    </select>
+                    <select class="inc-player">${playerOptionsForTeams(m.homeTeamId, m.awayTeamId, m.homeTeamId, "")}</select>
+                    ⚽<input class="inc-g score-box" type="number" min="0" value="0">
+                    🎯<input class="inc-a score-box" type="number" min="0" value="0">
+                    🧤<input class="inc-s score-box" type="number" min="0" value="0">
+                    <button type="button" class="sec sm" onclick="this.closest('.inc-row').remove()">×</button>
+                `;
+                row.querySelector(".inc-team").onchange = ev => {
+                    row.querySelector(".inc-player").innerHTML = playerOptionsForTeams(m.homeTeamId, m.awayTeamId, ev.target.value, "");
+                };
+                document.querySelector(`[data-inc-rows="${CSS.escape(id)}"]`).appendChild(row);
+            };
+        });
+        document.querySelectorAll(".inc-team[data-mid]").forEach(sel => {
+            sel.onchange = () => {
+                const m = detailMatches.find(x => x.id === sel.dataset.mid);
+                if (!m) return;
+                sel.closest(".inc-row").querySelector(".inc-player").innerHTML = playerOptionsForTeams(m.homeTeamId, m.awayTeamId, sel.value, "");
+            };
+        });
+        const saveHandler = async id => {
+            try {
+                if (!isStaffOrAdminRole(getUserRole(auth.currentUser?.uid))) throw new Error("Requiere Admin/Staff.");
+                const hs = document.querySelector(`[data-hs="${CSS.escape(id)}"]`).value;
+                const as = document.querySelector(`[data-as="${CSS.escape(id)}"]`).value;
+                const winnerTeamId = document.querySelector(`[data-pen="${CSS.escape(id)}"]`)?.value || null;
+                const rows = [...document.querySelectorAll(`[data-inc-rows="${CSS.escape(id)}"] .inc-row`)];
+                const events = rows.map(r => ({
+                    teamId: r.querySelector(".inc-team").value,
+                    jugadorId: r.querySelector(".inc-player").value,
+                    goles: Number(r.querySelector(".inc-g").value) || 0,
+                    asistencias: Number(r.querySelector(".inc-a").value) || 0,
+                    paradas: Number(r.querySelector(".inc-s").value) || 0
+                })).filter(e => e.jugadorId);
+                await recordMatchResult({ matchId: id, homeScore: hs, awayScore: as, status: "PLAYED", winnerTeamId, events });
+                show("Partido e incidencias guardados atómicamente.");
+            } catch (e) { show(e.message, true); }
+        };
+        document.querySelectorAll("[data-save-match]").forEach(b => { b.onclick = () => saveHandler(b.dataset.saveMatch); });
+        document.querySelectorAll("[data-save-inc]").forEach(b => { b.onclick = () => saveHandler(b.dataset.saveInc); });
+        document.querySelectorAll("[data-wo]").forEach(b => {
+            b.onclick = async () => {
+                try {
+                    if (!isStaffOrAdminRole(getUserRole(auth.currentUser?.uid))) throw new Error("Requiere Admin/Staff.");
+                    const [id, winner] = b.dataset.wo.split("|");
+                    await recordMatchResult({ matchId: id, status: "WALKOVER", walkoverWinner: winner });
+                    show("Walkover 3-0 registrado.");
+                } catch (e) { show(e.message, true); }
+            };
+        });
+        document.querySelectorAll("[data-reset-match]").forEach(b => {
+            b.onclick = async () => {
+                try {
+                    if (!isStaffOrAdminRole(getUserRole(auth.currentUser?.uid))) throw new Error("Requiere Admin/Staff.");
+                    await recordMatchResult({ matchId: b.dataset.resetMatch, status: "PENDING" });
+                    show("Partido anulado.");
+                } catch (e) { show(e.message, true); }
+            };
+        });
+    }
+    
+    document.getElementById("btn-add-comp-team").onclick = async () => {
+        try {
+            if (!isAdminRole(getUserRole(auth.currentUser?.uid))) throw new Error("Requiere Admin.");
+            const tid = document.getElementById("add-comp-team-sel").value;
+            await addParticipantToCompetition({ competitionId: activeCompId, teamId: tid });
+            show("Club inscrito en la competición.");
+        } catch (e) { show(e.message, true); }
+    };
+
+    document.getElementById("btn-import-qual").onclick = async () => {
+        try {
+            if (!isAdminRole(getUserRole(auth.currentUser?.uid))) throw new Error("Requiere Admin.");
+            const compMap = new Map(competitions.map(c => [c.id, c]));
+            const comp = compMap.get(activeCompId);
+            const resolved = resolveQualifiedTeams({ targetCompetitionId: activeCompId, rules: qRules, statsByCompetition: allStatsMap, competitionsMap: compMap, teamsMap });
+            if (!resolved.qualified.length) throw new Error("No hay clasificados según las reglas.");
+            let added = 0;
+            for (const q of resolved.qualified) {
+                if (!(comp.participantTeamIds || []).includes(q.teamId)) {
+                    await addParticipantToCompetition({ competitionId: activeCompId, teamId: q.teamId });
+                    added++;
+                }
+            }
+            show(`Importados ${added} club(es) clasificados.`);
+        } catch (e) { show(e.message, true); }
+    };
+
+    document.getElementById("btn-gen-comp").onclick = async () => {
+        try {
+            if (!isAdminRole(getUserRole(auth.currentUser?.uid))) throw new Error("Requiere Admin.");
+            const res = await generateCompetitionFixtures({ competitionId: activeCompId });
+            show(`Generados ${res.totalMatches} partidos para la competición.`);
+        } catch (e) { show(e.message, true); }
+    };
+
+    function selectCompetition(id) {
+        activeCompId = id;
+        unsubDetail.forEach(u => u());
+        unsubDetail = [];
+        renderBlocks();
+        if (!id) { renderDetail(); return; }
+        unsubDetail.push(
+            subscribeMatchesByCompetition({ seasonId, competitionId: id }, list => { detailMatches = list; renderDetail(); }, e => show(e.message, true)),
+            subscribeCompetitionStandings({ seasonId, competitionId: id }, list => { detailStats = list; renderDetail(); }, e => show(e.message, true))
+        );
+    }
+
+    function selectSeason(id) {
+        seasonId = id;
+        unsubsSeason.forEach(u => u());
+        unsubsSeason = [
+            subscribeDivisions(seasonId, list => { divisions = list; renderBlocks(); }, e => show(e.message, true)),
+            subscribeCompetitions(seasonId, list => {
+                competitions = list;
+                allStatsMap = new Map();
+                // Escuchar standings de todas las competiciones para resolver clasificados en vivo
+                list.forEach(c => {
+                    const u = subscribeCompetitionStandings({ seasonId, competitionId: c.id }, rows => {
+                        allStatsMap.set(c.id, rows);
+                        renderDetail();
+                    });
+                    unsubsSeason.push(u);
+                });
+                if (!list.some(c => c.id === activeCompId)) activeCompId = list[0]?.id || "";
+                renderBlocks();
+                renderRules();
+                selectCompetition(activeCompId);
+            }, e => show(e.message, true)),
+            subscribeQualificationRules(seasonId, list => { qRules = list; renderRules(); renderDetail(); }, e => show(e.message, true))
+        ];
+    }
+
+    subscribeTeams(list => { teamsMap = new Map(list.map(t => [t.id, t])); renderDetail(); }, e => show(e.message, true));
+    subscribeJugadores(list => { jugadoresMap = new Map(list.map(j => [j.discordId, j])); renderDetail(); }, e => show(e.message, true));
+    subscribeSeasons(seasons => {
+        const sel = document.getElementById("season-select");
+        sel.innerHTML = seasons.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("");
+        if (!seasonId && seasons.length) selectSeason(seasons[0].id);
+        sel.onchange = () => selectSeason(sel.value);
+    }, e => show(e.message, true));
+</script>
+</body>
+</html>
