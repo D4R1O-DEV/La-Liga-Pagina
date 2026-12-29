@@ -299,10 +299,13 @@ export function createCompetitionDoc({
   name,
   type = "LEAGUE",
   format = "ROUND_ROBIN",
+  esDivisionOficial = false,
+  tier = 1,
+  ascensos = 0,
+  descensos = 0,
   isDoubleRound = false,
   currentMatchday = 1,
   maxParticipants = null,
-  divisionId = null,
   themeSlug = "laliga",
   themeVars = null,
   eligibleDivisionIds = [],
@@ -356,6 +359,20 @@ export function createCompetitionDoc({
       ? null
       : assertInt(maxParticipants, "maxParticipants", 2);
 
+  if (esDivisionOficial) {
+    if (maxCap === null || maxCap % 2 !== 0) {
+      throw new Error(
+        "Una división oficial requiere un cupo PAR de equipos >= 2.",
+      );
+    }
+  }
+  const asc = assertInt(ascensos ?? 0, "ascensos", 0);
+  const desc = assertInt(descensos ?? 0, "descensos", 0);
+  if (maxCap !== null && asc + desc > maxCap) {
+    throw new Error(
+      `Ascensos (${asc}) + descensos (${desc}) no puede superar el cupo (${maxCap}).`,
+    );
+  }
   if (maxCap !== null && participants.length > maxCap) {
     throw new Error(
       `La competición admite máximo ${maxCap} participantes (recibidos: ${participants.length}).`,
@@ -390,8 +407,12 @@ export function createCompetitionDoc({
     format,
     isDoubleRound: Boolean(isDoubleRound),
     currentMatchday: assertInt(currentMatchday, "currentMatchday", 1),
+    esDivisionOficial: Boolean(esDivisionOficial),
+    tier: assertInt(tier ?? 1, "tier", 1),
+    ascensos: asc,
+    descensos: desc,
     maxParticipants: maxCap,
-    divisionId: divisionId ? String(divisionId).trim() : null,
+    divisionId: null,
     themeSlug,
     themeVars:
       themeSlug === "custom-cup"
@@ -627,12 +648,13 @@ export function createJugadorDoc({
     clausula: econ.clausula,
     teamId: cleanTeamId,
     estado: finalEstado,
-    stats: {
+    careerStats: {
       partidos: assertInt(stats.partidos ?? 0, "stats.partidos", 0),
       goles: assertInt(stats.goles ?? 0, "stats.goles", 0),
       asistencias: assertInt(stats.asistencias ?? 0, "stats.asistencias", 0),
       paradas: assertInt(stats.paradas ?? 0, "stats.paradas", 0),
     },
+    statsBySeason: {},
   };
 }
 

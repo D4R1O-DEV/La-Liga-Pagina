@@ -65,13 +65,16 @@ export function formatEstadoMeta(estado) {
 export function enrichPlayerForMarket(
   jugador,
   teamsMap = new Map(),
-  divisions = [],
+  officialLeagues = [],
   ligaConfig = null,
+  activeSeasonId = "",
 ) {
   const team = jugador.teamId ? teamsMap.get(jugador.teamId) : null;
   const division = team
-    ? divisions.find(
-        (d) => Array.isArray(d.teamIds) && d.teamIds.includes(team.id),
+    ? officialLeagues.find(
+        (c) =>
+          Array.isArray(c.participantTeamIds) &&
+          c.participantTeamIds.includes(team.id),
       )
     : null;
 
@@ -81,6 +84,12 @@ export function enrichPlayerForMarket(
     rangoVerificadoEn: jugador.rangoVerificadoEn || null,
     config: ligaConfig,
   });
+
+  const seasonData = activeSeasonId
+    ? jugador.statsBySeason?.[activeSeasonId]
+    : null;
+  const careerData = jugador.careerStats || jugador.stats || {};
+
   return {
     ...jugador,
     teamName: team?.name || "Agente libre",
@@ -91,10 +100,16 @@ export function enrichPlayerForMarket(
     clausulaCalculada: econ.clausula,
     rangoVencido: econ.rangoVencido,
     stats: {
-      partidos: Number(jugador.stats?.partidos) || 0,
-      goles: Number(jugador.stats?.goles) || 0,
-      asistencias: Number(jugador.stats?.asistencias) || 0,
-      paradas: Number(jugador.stats?.paradas) || 0,
+      partidos: Number(seasonData?.partidos) || 0,
+      goles: Number(seasonData?.goles) || 0,
+      asistencias: Number(seasonData?.asistencias) || 0,
+      paradas: Number(seasonData?.paradas) || 0,
+    },
+    careerStats: {
+      partidos: Number(careerData.partidos) || 0,
+      goles: Number(careerData.goles) || 0,
+      asistencias: Number(careerData.asistencias) || 0,
+      paradas: Number(careerData.paradas) || 0,
     },
   };
 }

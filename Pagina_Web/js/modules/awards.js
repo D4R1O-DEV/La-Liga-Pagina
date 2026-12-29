@@ -5,9 +5,9 @@ import { sortStandingsRows } from "./standings.js";
  * usando únicamente las colecciones nuevas (jugadores, matches, competitions, team_competition_stats).
  */
 export function computeSeasonAwards({
+  seasonId = "",
   jugadores = [],
   teams = [],
-  divisions = [],
   competitions = [],
   matches = [],
   statsByCompetition = new Map(),
@@ -22,7 +22,6 @@ export function computeSeasonAwards({
   const wEqLoss = Number(ptsCfg.equipoDerrota ?? -10);
   const wEqGol = Number(ptsCfg.equipoGol ?? 2);
   const teamsMap = new Map(teams.map((t) => [t.id, t]));
-  const divMap = new Map(divisions.map((d) => [d.id, d]));
 
   // Bonificaciones por títulos de competiciones ya finalizadas
   const playerBonus = new Map();
@@ -62,9 +61,7 @@ export function computeSeasonAwards({
           : finalMatch.homeTeamId;
     }
 
-    const tier = comp.divisionId
-      ? Number(divMap.get(comp.divisionId)?.tier || 1)
-      : 1;
+    const tier = comp.esDivisionOficial ? Number(comp.tier || 1) : 1;
     const pChamp =
       comp.themeSlug === "champions"
         ? 15
@@ -104,9 +101,12 @@ export function computeSeasonAwards({
 
   const baseRows = jugadores.map((j) => {
     const team = j.teamId ? teamsMap.get(j.teamId) : null;
-    const goles = Number(j.stats?.goles) || 0;
-    const asistencias = Number(j.stats?.asistencias) || 0;
-    const paradas = Number(j.stats?.paradas) || 0;
+    const sStats = seasonId
+      ? j.statsBySeason?.[seasonId] || {}
+      : j.careerStats || j.stats || {};
+    const goles = Number(sStats.goles) || 0;
+    const asistencias = Number(sStats.asistencias) || 0;
+    const paradas = Number(sStats.paradas) || 0;
     const bonus = playerBonus.get(j.discordId) || 0;
     const kBonus = keeperBonus.get(j.discordId) || 0;
     return {

@@ -13,9 +13,11 @@ import { auth, db } from "../firebase.js";
 import { getUserRole, isAdminRole } from "../config.js";
 import {
   buildTeamStatsId,
+  calculatePlayerEconomics,
   createMovimientoDoc,
   createTeamCompetitionStatsDoc,
 } from "../models/schema.js";
+import { DEFAULT_LIGA_CONFIG } from "./configLiga.js";
 import { generateRoundRobinMatches } from "./fixtureGenerator.js";
 
 async function commitOperationsInChunks(operations, chunkSize = 450) {
@@ -366,6 +368,16 @@ function resolveKnockoutTieWinner(tieMatches) {
   if (goalsB > goalsA) return teamB;
   const lastLeg = tieMatches[tieMatches.length - 1];
   return lastLeg.winnerTeamId || leg1.winnerTeamId || null;
+}
+
+function sectorForPosition(pos, sectoresPuntos) {
+  const key = String(pos || "").toUpperCase();
+  if (key === "POR") return sectoresPuntos.portero;
+  if (key === "DFC" || key === "LAT" || key === "DEF")
+    return sectoresPuntos.defensa;
+  if (key === "MCD" || key === "MC" || key === "MCO" || key === "MED")
+    return sectoresPuntos.medio;
+  return sectoresPuntos.delantero;
 }
 
 /**
@@ -748,31 +760,96 @@ export async function recordMatchResult({
       }
     }
 
+    const activeCfg = ligaConfig || DEFAULT_LIGA_CONFIG;
+    const ecCfg = activeCfg.economia || DEFAULT_LIGA_CONFIG.economia;
+    const spCfg =
+      activeCfg.sectoresPuntos || DEFAULT_LIGA_CONFIG.sectoresPuntos;
+    const umbral = Number(ecCfg.umbralRendimientoNeutro ?? 2);
+    const maxDeltaPct = Number(ecCfg.cambioRendimientoMaxJornadaPct ?? 10);
+    const minPerf = Number(ecCfg.rendimientoMin ?? 0.7);
+    const maxPerf = Number(ecCfg.rendimientoMax ?? 1.5);
+
+    const orderedSeasonMatches = [...allSeasonMatches].sort(
+      (a, b) =>
+        Number(a.matchday) - Number(b.matchday) ||
+        String(a.id).localeCompare(String(b.id)),
+    );
+
     const playerUpdates = [];
     playerSnaps.forEach((pSnap, idx) => {
       if (!pSnap.exists()) return;
+      const pData = pSnap.data();
       const pid = affectedPlayerIds[idx];
-      let partidos = 0;
-      let goles = 0;
-      let asistencias = 0;
-      let paradas = 0;
+      const seasonTotals = {
+        partidos: 0,
+        goles: 0,
+        asistencias: 0,
+        paradas: 0,
+      };
+      const sector = sectorForPosition(pData.posicion, spCfg);
+      let nextPerf = Number(pData.rendimientoBase ?? 1);
 
-      for (const m of allSeasonMatches) {
+      for (const m of orderedSeasonMatches) {
         if (m.status !== "PLAYED" && m.status !== "WALKOVER") continue;
         const evs = (Array.isArray(m.events) ? m.events : []).filter(
           (e) => String(e.jugadorId) === pid,
         );
         if (!evs.length) continue;
-        partidos += 1;
+
+        let mG = 0,
+          mA = 0,
+          mP = 0;
+        seasonTotals.partidos += 1;
         for (const e of evs) {
-          goles += Number(e.goles) || 0;
-          asistencias += Number(e.asistencias) || 0;
-          paradas += Number(e.paradas) || 0;
+          mG += Number(e.goles) || 0;
+          mA += Number(e.asistencias) || 0;
+          mP += Number(e.paradas) || 0;
         }
+        seasonTotals.goles += mG;
+        seasonTotals.asistencias += mA;
+        seasonTotals.paradas += mP;
+
+        const pts =
+          mG * Number(sector.gol || 0) +
+          mA * Number(sector.asistencia || 0) +
+          mP * Number(sector.parada || 0);
+        const deltaPct = Math.max(
+          -maxDeltaPct,
+          Math.min(maxDeltaPct, pts - umbral),
+        );
+        nextPerf = Math.min(
+          maxPerf,
+          Math.max(minPerf, nextPerf + deltaPct / 100),
+        );
       }
+
+      const econ = calculatePlayerEconomics({
+        rango: pData.rango,
+        rendimiento: nextPerf,
+        rangoVerificadoEn: pData.rangoVerificadoEn,
+        config: activeCfg,
+      });
+
+      const prevBySeason = { ...(pData.statsBySeason || {}) };
+      prevBySeason[seasonId] = seasonTotals;
+
+      const careerStats = { partidos: 0, goles: 0, asistencias: 0, paradas: 0 };
+      for (const st of Object.values(prevBySeason)) {
+        careerStats.partidos += Number(st?.partidos) || 0;
+        careerStats.goles += Number(st?.goles) || 0;
+        careerStats.asistencias += Number(st?.asistencias) || 0;
+        careerStats.paradas += Number(st?.paradas) || 0;
+      }
+
       playerUpdates.push({
         ref: pSnap.ref,
-        data: { stats: { partidos, goles, asistencias, paradas } },
+        data: {
+          [`statsBySeason.${seasonId}`]: seasonTotals,
+          careerStats,
+          rendimiento: econ.rendimiento,
+          valor: econ.valor,
+          clausula: econ.clausula,
+        },
       });
     });
 

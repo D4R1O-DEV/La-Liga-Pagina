@@ -24,6 +24,11 @@ import {
   createTeamCompetitionStatsDoc,
 } from "../models/schema.js";
 import { generateRoundRobinMatches } from "./fixtureGenerator.js";
+import {
+  calculatePlayerEconomics,
+  createSeasonDoc,
+  RANGO_BASE_EUROS,
+} from "../models/schema.js";
 
 export function subscribeCompetitions(seasonId, callback, onError) {
   if (!seasonId) {
@@ -163,20 +168,34 @@ export async function addParticipantToCompetition({ competitionId, teamId }) {
   const compRef = doc(db, "competitions", competitionId);
   const preComp = await getDoc(compRef);
   if (!preComp.exists()) throw new Error("La competición no existe.");
-  const { hasPlayed } = await hasPlayedMatches(
-    preComp.data().seasonId,
-    competitionId,
-  );
+  const seasonId = preComp.data().seasonId;
+  const { hasPlayed } = await hasPlayedMatches(seasonId, competitionId);
   if (hasPlayed)
     throw new Error(
       "No se pueden cambiar participantes: ya hay partidos jugados.",
     );
 
+  const officialCompsSnap = preComp.data().esDivisionOficial
+    ? await getDocs(
+        query(
+          collection(db, "competitions"),
+          where("seasonId", "==", seasonId),
+          where("esDivisionOficial", "==", true),
+        ),
+      )
+    : null;
+  const otherOfficialRefs = officialCompsSnap
+    ? officialCompsSnap.docs
+        .filter((d) => d.id !== competitionId)
+        .map((d) => d.ref)
+    : [];
+
   await runTransaction(db, async (tx) => {
     const teamRef = doc(db, "teams", teamId);
-    const [compSnap, teamSnap] = await Promise.all([
+    const [compSnap, teamSnap, ...otherOfficialSnaps] = await Promise.all([
       tx.get(compRef),
       tx.get(teamRef),
+      ...otherOfficialRefs.map((r) => tx.get(r)),
     ]);
     if (!compSnap.exists()) throw new Error("La competición no existe.");
     if (!teamSnap.exists()) throw new Error("El club no existe.");
@@ -196,6 +215,21 @@ export async function addParticipantToCompetition({ competitionId, teamId }) {
       throw new Error(
         `Cupo lleno: "${comp.name}" admite máximo ${comp.maxParticipants} clubes.`,
       );
+    }
+    if (comp.esDivisionOficial) {
+      for (const oSnap of otherOfficialSnaps) {
+        if (!oSnap.exists()) continue;
+        const other = oSnap.data();
+        if (
+          other.esDivisionOficial &&
+          Array.isArray(other.participantTeamIds) &&
+          other.participantTeamIds.includes(teamId)
+        ) {
+          throw new Error(
+            `"${team.name}" ya está inscrito en la división oficial "${other.name}".`,
+          );
+        }
+      }
     }
 
     tx.update(compRef, { participantTeamIds: arrayUnion(teamId) });
@@ -582,4 +616,222 @@ export async function generateCompetitionFixtures({
 
   await setDoc(compRef, { fixtureGenerated: true }, { merge: true });
   return { totalMatches: generatedMatches.length };
+}
+
+export function validateOfficialPyramidWarnings(competitions) {
+  const warnings = [];
+  const oficiales = competitions
+    .filter((c) => c.esDivisionOficial)
+    .sort((a, b) => Number(a.tier) - Number(b.tier));
+
+  for (let i = 0; i < oficiales.length - 1; i++) {
+    const upper = oficiales[i];
+    const lower = oficiales[i + 1];
+    if (Number(upper.descensos) !== Number(lower.ascensos)) {
+      warnings.push(
+        `"${upper.name}" (Tier ${upper.tier}) tiene ${upper.descensos} descensos, pero "${lower.name}" (Tier ${lower.tier}) tiene ${lower.ascensos} ascensos.`,
+      );
+    }
+  }
+  return warnings;
+}
+
+/**
+ * Crea una nueva temporada activa, reinicia statsBySeason[newSeasonId] a 0
+ * y aplica la retención configurable sobre la diferencia entre valorActual y base:
+ * nuevoValor = base + (valorActual - base) * (retentionPct / 100).
+ */
+export async function startNewSeasonWithTransition({
+  name,
+  retentionPct = 50,
+  ligaConfig = null,
+}) {
+  const cleanName = String(name || "").trim();
+  if (!cleanName) throw new Error("Escribe el nombre de la nueva temporada.");
+  const pct = Number(retentionPct);
+  if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
+    throw new Error("El porcentaje de retención debe estar entre 0 y 100.");
+  }
+
+  const newSeasonId = `season_${Date.now().toString(36)}`;
+  const [seasonsSnap, jugadoresSnap] = await Promise.all([
+    getDocs(collection(db, "seasons")),
+    getDocs(collection(db, "jugadores")),
+  ]);
+
+  const ops = [];
+  for (const sDoc of seasonsSnap.docs) {
+    if (sDoc.data()?.isActive) {
+      ops.push({ type: "update", ref: sDoc.ref, data: { isActive: false } });
+    }
+  }
+  ops.push({
+    type: "set",
+    ref: doc(db, "seasons", newSeasonId),
+    data: createSeasonDoc({ name: cleanName, isActive: true }),
+  });
+
+  const baseMap = ligaConfig?.basePorRango || RANGO_BASE_EUROS;
+  const minPerf = Number(ligaConfig?.economia?.rendimientoMin ?? 0.7);
+  const maxPerf = Number(ligaConfig?.economia?.rendimientoMax ?? 1.5);
+  const now = Timestamp.now();
+
+  for (const jDoc of jugadoresSnap.docs) {
+    const j = jDoc.data();
+    const base = baseMap[j.rango] ?? RANGO_BASE_EUROS[j.rango] ?? 1_000_000;
+    const currentValor = Number(j.valor) || base;
+    const targetValor = Math.round(base + (currentValor - base) * (pct / 100));
+    const nextPerf =
+      base > 0
+        ? Math.min(
+            maxPerf,
+            Math.max(minPerf, Number((targetValor / base).toFixed(4))),
+          )
+        : 1;
+
+    const econ = calculatePlayerEconomics({
+      rango: j.rango,
+      rendimiento: nextPerf,
+      rangoVerificadoEn: j.rangoVerificadoEn,
+      config: ligaConfig,
+    });
+
+    ops.push({
+      type: "update",
+      ref: jDoc.ref,
+      data: {
+        rendimientoBase: econ.rendimiento,
+        rendimiento: econ.rendimiento,
+        valor: econ.valor,
+        clausula: econ.clausula,
+        [`statsBySeason.${newSeasonId}`]: {
+          partidos: 0,
+          goles: 0,
+          asistencias: 0,
+          paradas: 0,
+        },
+      },
+    });
+
+    if (econ.valor !== currentValor) {
+      const histRef = doc(
+        db,
+        "jugadores",
+        jDoc.id,
+        "historial",
+        `trans_${newSeasonId}`,
+      );
+      ops.push({
+        type: "set",
+        ref: histRef,
+        data: {
+          tipo: "valor",
+          antes: currentValor,
+          despues: econ.valor,
+          referencia: `Transición a ${cleanName} (${pct}% retención)`,
+          fecha: now,
+        },
+      });
+    }
+  }
+
+  for (let i = 0; i < ops.length; i += 400) {
+    const batch = writeBatch(db);
+    for (const op of ops.slice(i, i + 400)) {
+      if (op.type === "update") batch.update(op.ref, op.data);
+      else batch.set(op.ref, op.data);
+    }
+    await batch.commit();
+  }
+
+  return { newSeasonId, adjustedPlayers: jugadoresSnap.size };
+}
+
+/**
+ * Elimina una temporada y sus competiciones, partidos, stats y reglas asociadas.
+ * Conserva intactos los clubes y jugadores (limpiando solo sus matchIds y statsBySeason de esa temporada).
+ */
+export async function deleteSeasonCascade(seasonId) {
+  if (!seasonId) throw new Error("Falta seasonId.");
+
+  const [
+    compsSnap,
+    matchesSnap,
+    statsSnap,
+    rulesSnap,
+    teamsSnap,
+    jugadoresSnap,
+  ] = await Promise.all([
+    getDocs(
+      query(collection(db, "competitions"), where("seasonId", "==", seasonId)),
+    ),
+    getDocs(
+      query(collection(db, "matches"), where("seasonId", "==", seasonId)),
+    ),
+    getDocs(
+      query(
+        collection(db, "team_competition_stats"),
+        where("seasonId", "==", seasonId),
+      ),
+    ),
+    getDocs(
+      query(
+        collection(db, "qualification_rules"),
+        where("seasonId", "==", seasonId),
+      ),
+    ),
+    getDocs(collection(db, "teams")),
+    getDocs(collection(db, "jugadores")),
+  ]);
+
+  const deletedMatchIds = new Set(matchesSnap.docs.map((d) => d.id));
+  const ops = [];
+
+  compsSnap.docs.forEach((d) => ops.push({ type: "delete", ref: d.ref }));
+  matchesSnap.docs.forEach((d) => ops.push({ type: "delete", ref: d.ref }));
+  statsSnap.docs.forEach((d) => ops.push({ type: "delete", ref: d.ref }));
+  rulesSnap.docs.forEach((d) => ops.push({ type: "delete", ref: d.ref }));
+  ops.push({ type: "delete", ref: doc(db, "seasons", seasonId) });
+
+  for (const tDoc of teamsSnap.docs) {
+    const mIds = Array.isArray(tDoc.data().matchIds)
+      ? tDoc.data().matchIds
+      : [];
+    const filtered = mIds.filter((id) => !deletedMatchIds.has(id));
+    if (filtered.length !== mIds.length) {
+      ops.push({ type: "update", ref: tDoc.ref, data: { matchIds: filtered } });
+    }
+  }
+
+  for (const jDoc of jugadoresSnap.docs) {
+    const bySeason = { ...(jDoc.data().statsBySeason || {}) };
+    if (!(seasonId in bySeason)) continue;
+    delete bySeason[seasonId];
+    const careerStats = { partidos: 0, goles: 0, asistencias: 0, paradas: 0 };
+    for (const st of Object.values(bySeason)) {
+      careerStats.partidos += Number(st?.partidos) || 0;
+      careerStats.goles += Number(st?.goles) || 0;
+      careerStats.asistencias += Number(st?.asistencias) || 0;
+      careerStats.paradas += Number(st?.paradas) || 0;
+    }
+    ops.push({
+      type: "update",
+      ref: jDoc.ref,
+      data: { statsBySeason: bySeason, careerStats },
+    });
+  }
+
+  for (let i = 0; i < ops.length; i += 400) {
+    const batch = writeBatch(db);
+    for (const op of ops.slice(i, i + 400)) {
+      if (op.type === "delete") batch.delete(op.ref);
+      else batch.update(op.ref, op.data);
+    }
+    await batch.commit();
+  }
+
+  return {
+    deletedDocs:
+      compsSnap.size + matchesSnap.size + statsSnap.size + rulesSnap.size + 1,
+  };
 }

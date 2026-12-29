@@ -23,25 +23,17 @@ import {
   subscribeTeams,
   updateTeam,
 } from "./modules/teams.js";
-import {
-  assignTeamToDivision,
-  createDivision,
-  createSeason,
-  removeTeamFromDivision,
-  subscribeDivisions,
-  subscribeMovimientos,
-  subscribeSeasons,
-  updateDivision,
-  validateOfficialPyramidWarnings,
-} from "./modules/divisions.js";
+import { subscribeMovimientos, subscribeSeasons } from "./modules/divisions.js";
 import {
   addParticipantToCompetition,
   createCompetition,
+  deleteSeasonCascade,
   generateCompetitionFixtures,
   removeParticipantFromCompetition,
+  startNewSeasonWithTransition,
   subscribeCompetitions,
-  syncDivisionAsLeagueCompetition,
   updateCompetition,
+  validateOfficialPyramidWarnings,
 } from "./modules/competitions.js";
 import {
   createQualificationRule,
@@ -114,12 +106,10 @@ const state = {
   seasonId: "",
   activeCompId: "",
   editingTeamId: null,
-  editingDivisionId: null,
   editingCompId: null,
   seasons: [],
   teams: [],
   jugadores: [],
-  divisions: [],
   competitions: [],
   qRules: [],
   seasonMatches: [],
@@ -131,6 +121,7 @@ const state = {
   openSummaryIds: new Set(),
   openIncMatchIds: new Set(),
   authLoginMode: "admin",
+  compAdminFilter: "all",
 };
 
 let currentAudio = null;
@@ -375,9 +366,12 @@ window.openTeamModal = (teamId) => {
   const roster = (team.playerIds || [])
     .map((pid) => jugMap.get(pid))
     .filter(Boolean);
-  const divs = state.divisions
-    .filter((d) => (d.teamIds || []).includes(team.id))
-    .map((d) => d.name);
+  state.competitions
+    .filter(
+      (c) =>
+        c.esDivisionOficial && (c.participantTeamIds || []).includes(team.id),
+    )
+    .map((c) => c.name);
 
   document.getElementById("team-modal-body").innerHTML = `
         <div style="display:flex;align-items:center;gap:12px;">
@@ -501,12 +495,7 @@ function renderHomeView() {
     .sort((a, b) => (Number(b.valor) || 0) - (Number(a.valor) || 0))
     .slice(0, 5);
   const awards = computeSeasonAwards({
-    jugadores: state.jugadores,
-    teams: state.teams,
-    divisions: state.divisions,
-    competitions: state.competitions,
-    matches: state.seasonMatches,
-    statsByCompetition: state.statsByComp,
+    seasonId: state.seasonId,
     ligaConfig: state.ligaConfig,
   });
 
@@ -708,9 +697,13 @@ function renderClubsView() {
     filtered
       .map((t) => {
         const divNames =
-          state.divisions
-            .filter((d) => (d.teamIds || []).includes(t.id))
-            .map((d) => d.name)
+          state.competitions
+            .filter(
+              (c) =>
+                c.esDivisionOficial &&
+                (c.participantTeamIds || []).includes(t.id),
+            )
+            .map((c) => c.name)
             .join(", ") || "Sin división";
         const logo = safeUrl(t.logoUrl);
         return `
@@ -928,9 +921,7 @@ function renderCompetitionsView() {
   );
 
   if (!isKnockout) {
-    const div = comp.divisionId
-      ? state.divisions.find((d) => d.id === comp.divisionId)
-      : null;
+    const div = comp.esDivisionOficial ? comp : null;
     const { legendItems, getRowMeta } = resolveTableZones({
       competitionId: comp.id,
       division: div,
@@ -1670,18 +1661,27 @@ function bindViewerMatchEvents(compMatches) {
 
 // ---------- MERCADO ----------
 function renderMarketView() {
+  const officialLeagues = state.competitions
+    .filter((c) => c.esDivisionOficial)
+    .sort((a, b) => Number(a.tier) - Number(b.tier));
   const divSel = document.getElementById("mk-div");
   const prevDiv = divSel.value;
   divSel.innerHTML =
     '<option value="">Todas</option>' +
-    state.divisions
+    officialLeagues
       .map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`)
       .join("");
   divSel.value = prevDiv;
 
   const teamsMap = new Map(state.teams.map((t) => [t.id, t]));
   const enriched = state.jugadores.map((j) =>
-    enrichPlayerForMarket(j, teamsMap, state.divisions),
+    enrichPlayerForMarket(
+      j,
+      teamsMap,
+      officialLeagues,
+      state.ligaConfig,
+      state.seasonId,
+    ),
   );
   const list = filterMarketPlayers(enriched, {
     search: document.getElementById("mk-search").value,
@@ -1719,6 +1719,7 @@ function renderMarketView() {
                 <div><strong>${p.stats.asistencias}</strong><div class="field-help">Asist.</div></div>
                 <div><strong>${p.stats.paradas}</strong><div class="field-help">Paradas</div></div>
             </div>
+            <div class="field-help">Carrera total: ${p.careerStats.partidos} PJ · ${p.careerStats.goles}G · ${p.careerStats.asistencias}A · ${p.careerStats.paradas}P</div>
             <div style="display:flex;justify-content:space-between;align-items:end;border-top:1px solid var(--border-color);padding-top:8px;">
                 <div><div class="meta-label">VALOR</div><div style="font-weight:900;color:var(--laliga-red);font-size:16px;">${eur(p.valorCalculado)}</div></div>
                 <div style="text-align:right;"><div class="meta-label">CLÁUSULA</div><div style="font-weight:800;font-size:13px;">${eur(p.clausulaCalculada)}</div></div>
@@ -1791,12 +1792,7 @@ function renderAwardsView() {
   critBox.textContent = metaInfo.crit;
 
   const awards = computeSeasonAwards({
-    jugadores: state.jugadores,
-    teams: state.teams,
-    divisions: state.divisions,
-    competitions: state.competitions,
-    matches: state.seasonMatches,
-    statsByCompetition: state.statsByComp,
+    seasonId: state.seasonId,
     ligaConfig: state.ligaConfig,
   });
   const list = awards[state.awardTab] || [];
@@ -2009,7 +2005,6 @@ document.querySelectorAll("#admin-subtabs .tab-btn").forEach((btn) => {
       .forEach((b) => b.classList.toggle("active", b === btn));
     [
       "clubs",
-      "divisions",
       "competitions",
       "rules",
       "amistosos",
@@ -2030,6 +2025,7 @@ function renderAdminView() {
   const jugMap = new Map(state.jugadores.map((j) => [j.discordId, j]));
   const freePlayers = state.jugadores.filter((j) => !j.teamId);
 
+  // 1. CLUBES
   if (state.adminTab === "clubs") {
     const editingTeam = state.editingTeamId
       ? teamsMap.get(state.editingTeamId)
@@ -2039,7 +2035,7 @@ function renderAdminView() {
       freePlayers
         .map(
           (j) =>
-            `<option value="${esc(j.discordId)}">${esc(j.apodo || j.robloxUser)} (${esc(j.posicion)} · ${esc(j.rango)})</option>`,
+            `<option value="${esc(j.discordId)}">${esc(j.apodo || j.robloxUser)} (${esc(j.posicion)} · ${esc(formatRankLabel(j.rango))})</option>`,
         )
         .join("");
 
@@ -2087,6 +2083,7 @@ function renderAdminView() {
                   )
                   .join("")}
             </div>`;
+
     document.getElementById("adm-t-up").onclick = async () => {
       try {
         document.getElementById("adm-t-logo").value =
@@ -2172,157 +2169,7 @@ function renderAdminView() {
     });
   }
 
-  if (state.adminTab === "divisions") {
-    const editingDiv = state.editingDivisionId
-      ? state.divisions.find((d) => d.id === state.editingDivisionId)
-      : null;
-    const warnings = validateOfficialPyramidWarnings(state.divisions);
-
-    document.getElementById("atab-divisions").innerHTML = `
-            <h3>${editingDiv ? `Editando División: ${esc(editingDiv.name)}` : "Crear División"}</h3>
-            <p class="field-help" style="margin:4px 0 12px;">El bono de ingreso se suma al inscribir un club y se descuenta si sale (puede generar deuda).</p>
-            <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
-                <input id="adm-s-name" placeholder="Nueva temporada..." style="max-width:240px;">
-                <button id="adm-s-add" class="btn sec">Crear Temporada</button>
-            </div>
-            <form id="adm-div-form" class="form-grid-2" style="margin-bottom:16px;">
-                <label>Nombre <input id="adm-d-name" value="${esc(editingDiv?.name || "")}" required></label>
-                <label>Tier <input id="adm-d-tier" type="number" min="1" value="${editingDiv?.tier ?? 1}"><span class="field-help">1 = Primera, 2 = Segunda, etc.</span></label>
-                <label>N.º de equipos (PAR) <input id="adm-d-num" type="number" min="2" value="${editingDiv?.numeroEquipos ?? 8}"><span class="field-help">Siempre par (>= 2).</span></label>
-                <label>Bono por ingreso (€) <input id="adm-d-budget" type="number" min="0" value="${editingDiv?.presupuestoIngreso ?? 100000000}"></label>
-                <label>Ascensos <input id="adm-d-asc" type="number" min="0" value="${editingDiv?.ascensos ?? 0}"></label>
-                <label>Descensos <input id="adm-d-desc" type="number" min="0" value="${editingDiv?.descensos ?? 2}"></label>
-                <label style="display:flex;align-items:center;gap:8px;"><input id="adm-d-oficial" type="checkbox" ${editingDiv ? (editingDiv.esOficial ? "checked" : "") : "checked"}> División oficial</label>
-                <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;">
-                    <button type="submit" class="btn">${editingDiv ? "Guardar cambios" : "Crear división"}</button>
-                    ${editingDiv ? '<button type="button" id="adm-d-cancel" class="btn sec">Cancelar</button>' : ""}
-                </div>
-            </form>
-            ${warnings.length ? `<div class="admin-item-card debt-text">${warnings.map(esc).join("<br>")}</div>` : ""}
-            <div style="display:grid;gap:10px;">
-                ${state.divisions
-                  .map((d) => {
-                    const avail = state.teams.filter(
-                      (t) => !(d.teamIds || []).includes(t.id),
-                    );
-                    const linked = state.competitions.some(
-                      (c) => c.id === (d.competitionId || d.id),
-                    );
-                    return `<div class="admin-item-card">
-                        <div class="admin-item-row">
-                            <div>
-                                <strong>${esc(d.name)}</strong> (${(d.teamIds || []).length}/${d.numeroEquipos})
-                                <div class="field-help">Tier ${d.tier} · Ingreso ${eur(d.presupuestoIngreso)} · Asc: ${d.ascensos} / Desc: ${d.descensos}</div>
-                            </div>
-                            <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                                <button class="btn sec sm" data-adm-edit-div="${esc(d.id)}">Editar</button>
-                                ${!linked ? `<button class="btn sec sm" data-adm-sync-div="${esc(d.id)}">Crear bloque visible</button>` : '<span class="pill-badge">Visible en Ligas</span>'}
-                            </div>
-                        </div>
-                        <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                            ${(d.teamIds || []).map((tid) => `<span class="pill-badge">${esc(teamsMap.get(tid)?.name || tid)} <button style="border:0;background:none;color:inherit;cursor:pointer;" data-adm-rem-dt="${esc(d.id)}|${esc(tid)}">×</button></span>`).join("")}
-                        </div>
-                        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                            <select data-adm-sel-dt="${esc(d.id)}" style="flex:1;min-width:180px;">${avail.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("")}</select>
-                            <button class="btn sec sm" data-adm-add-dt="${esc(d.id)}">Inscribir club</button>
-                        </div>
-                    </div>`;
-                  })
-                  .join("")}
-            </div>`;
-    document.getElementById("adm-s-add").onclick = async () => {
-      try {
-        const s = await createSeason(
-          document.getElementById("adm-s-name").value,
-        );
-        state.seasonId = s.id;
-        showFeedback("Temporada creada.");
-      } catch (e) {
-        showFeedback(e.message, true);
-      }
-    };
-    if (editingDiv)
-      document.getElementById("adm-d-cancel").onclick = () => {
-        state.editingDivisionId = null;
-        renderAdminView();
-      };
-    document.getElementById("adm-div-form").onsubmit = async (e) => {
-      e.preventDefault();
-      try {
-        const payload = {
-          seasonId: state.seasonId,
-          name: document.getElementById("adm-d-name").value,
-          tier: Number(document.getElementById("adm-d-tier").value),
-          numeroEquipos: Number(document.getElementById("adm-d-num").value),
-          presupuestoIngreso: Number(
-            document.getElementById("adm-d-budget").value,
-          ),
-          ascensos: Number(document.getElementById("adm-d-asc").value),
-          descensos: Number(document.getElementById("adm-d-desc").value),
-          esOficial: document.getElementById("adm-d-oficial").checked,
-        };
-        if (state.editingDivisionId) {
-          await updateDivision(state.editingDivisionId, payload);
-          state.editingDivisionId = null;
-          showFeedback("División actualizada.");
-        } else {
-          await createDivision(payload);
-          showFeedback("División creada.");
-        }
-      } catch (err) {
-        showFeedback(err.message, true);
-      }
-    };
-    document.querySelectorAll("[data-adm-edit-div]").forEach((b) => {
-      b.onclick = () => {
-        state.editingDivisionId = b.dataset.admEditDiv;
-        renderAdminView();
-      };
-    });
-    document.querySelectorAll("[data-adm-sync-div]").forEach((b) => {
-      b.onclick = async () => {
-        try {
-          await syncDivisionAsLeagueCompetition({
-            division: state.divisions.find(
-              (x) => x.id === b.dataset.admSyncDiv,
-            ),
-          });
-          showFeedback("Bloque de liga activado.");
-        } catch (e) {
-          showFeedback(e.message, true);
-        }
-      };
-    });
-    document.querySelectorAll("[data-adm-add-dt]").forEach((b) => {
-      b.onclick = async () => {
-        try {
-          const did = b.dataset.admAddDt;
-          await assignTeamToDivision({
-            divisionId: did,
-            teamId: document.querySelector(
-              `[data-adm-sel-dt="${CSS.escape(did)}"]`,
-            ).value,
-            seasonId: state.seasonId,
-          });
-          showFeedback("Club inscrito y presupuesto sumado.");
-        } catch (e) {
-          showFeedback(e.message, true);
-        }
-      };
-    });
-    document.querySelectorAll("[data-adm-rem-dt]").forEach((b) => {
-      b.onclick = async () => {
-        try {
-          const [did, tid] = b.dataset.admRemDt.split("|");
-          await removeTeamFromDivision({ divisionId: did, teamId: tid });
-          showFeedback("Club retirado.");
-        } catch (e) {
-          showFeedback(e.message, true);
-        }
-      };
-    });
-  }
-
+  // 2. LIGAS, DIVISIONES Y TORNEOS (UNIFICADO)
   if (state.adminTab === "competitions") {
     const compMap = new Map(state.competitions.map((c) => [c.id, c]));
     const editingComp = state.editingCompId
@@ -2330,19 +2177,39 @@ function renderAdminView() {
       : null;
     const tv = editingComp?.themeVars || {};
     const pr = editingComp?.premios || {};
+    const retPctDefault =
+      state.ligaConfig?.economia?.retencionRendimientoTemporadaPct ?? 50;
+    const warnings = validateOfficialPyramidWarnings(state.competitions);
 
     document.getElementById("atab-competitions").innerHTML = `
-            <h3>${editingComp ? `Editando Competición: ${esc(editingComp.name)}` : "Crear Competición o Torneo"}</h3>
-            <p class="field-help" style="margin:4px 0 12px;">Configura formato, tema visual (Champions, Europa o Custom Cup personalizado) y reparto dinámico de premios.</p>
+            <div class="admin-item-card" style="margin-bottom:18px;background:var(--bg-subcard);">
+                <h4>Gestión de Temporada</h4>
+                <p class="field-help">Al iniciar una nueva temporada, las estadísticas por temporada vuelven a 0 y cada jugador conserva el % configurado sobre la diferencia de su valor base.</p>
+                <div class="form-grid-2">
+                    <label>Nueva temporada <input id="adm-s-name" placeholder="Ej. Temporada 2"></label>
+                    <label>Retención de rendimiento (%) <input id="adm-s-ret" type="number" min="0" max="100" value="${retPctDefault}"></label>
+                    <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;grid-column:1/-1;">
+                        <button type="button" id="adm-s-add" class="btn">Iniciar nueva temporada (con transición)</button>
+                        <button type="button" id="adm-s-del" class="btn sec" style="color:#dc2626;border-color:#fca5a5;">Eliminar temporada actual</button>
+                    </div>
+                </div>
+            </div>
+            ${warnings.length ? `<div class="admin-item-card debt-text" style="margin-bottom:14px;">${warnings.map(esc).join("<br>")}</div>` : ""}
+            <h3>${editingComp ? `Editando: ${esc(editingComp.name)}` : "Crear Liga, División Oficial o Torneo"}</h3>
+            <p class="field-help" style="margin:4px 0 12px;">Marca "Es División Oficial" si forma parte de la pirámide de ascensos/descensos.</p>
             <form id="adm-comp-form" class="form-grid-2" style="margin-bottom:18px;">
+                <label style="display:flex;align-items:center;gap:8px;grid-column:1/-1;"><input id="ac-oficial" type="checkbox" ${editingComp?.esDivisionOficial ? "checked" : ""}> Es División Oficial (pirámide de liga)</label>
                 <label>Nombre <input id="ac-name" value="${esc(editingComp?.name || "")}" required></label>
-                <label>Tipo <select id="ac-type"><option value="CUP" ${editingComp?.type === "CUP" ? "selected" : ""}>Copa</option><option value="LEAGUE" ${editingComp?.type === "LEAGUE" ? "selected" : ""}>Liga</option></select></label>
-                <label>Formato <select id="ac-format"><option value="KNOCKOUT" ${editingComp?.format === "KNOCKOUT" ? "selected" : ""}>Eliminación Directa</option><option value="ROUND_ROBIN" ${editingComp?.format === "ROUND_ROBIN" ? "selected" : ""}>Round Robin</option><option value="GROUP_AND_KNOCKOUT" ${editingComp?.format === "GROUP_AND_KNOCKOUT" ? "selected" : ""}>Grupos + Eliminación</option></select></label>
-                <label>Cupos máximos <input id="ac-max" type="number" min="2" value="${editingComp?.maxParticipants ?? 8}"><span class="field-help">En eliminación directa usa 2, 4, 8, 16 o 32.</span></label>
-                <label>Tema visual <select id="ac-theme"><option value="custom-cup" ${editingComp?.themeSlug === "custom-cup" ? "selected" : ""}>Custom Cup (Personalizado)</option><option value="champions" ${editingComp?.themeSlug === "champions" ? "selected" : ""}>Champions League</option><option value="europa" ${editingComp?.themeSlug === "europa" ? "selected" : ""}>Europa League</option><option value="laliga" ${editingComp?.themeSlug === "laliga" ? "selected" : ""}>LaLiga</option></select></label>
-                <label>Bono ingreso (€) <input id="ac-ing" type="number" min="0" value="${pr.porIngreso ?? 20000000}"><span class="field-help">Se suma al inscribir un club.</span></label>
+                <label>Tipo <select id="ac-type"><option value="LEAGUE" ${editingComp?.type === "LEAGUE" ? "selected" : ""}>Liga</option><option value="CUP" ${editingComp?.type === "CUP" ? "selected" : ""}>Copa</option></select></label>
+                <label>Formato <select id="ac-format"><option value="ROUND_ROBIN" ${editingComp?.format === "ROUND_ROBIN" ? "selected" : ""}>Round Robin</option><option value="KNOCKOUT" ${editingComp?.format === "KNOCKOUT" ? "selected" : ""}>Eliminación Directa</option><option value="GROUP_AND_KNOCKOUT" ${editingComp?.format === "GROUP_AND_KNOCKOUT" ? "selected" : ""}>Grupos + Eliminación</option></select></label>
+                <label>Cupos máximos <input id="ac-max" type="number" min="2" value="${editingComp?.maxParticipants ?? 8}"><span class="field-help">Par >= 2 en ligas; potencia de 2 en copas.</span></label>
+                <label>Tier (si es división) <input id="ac-tier" type="number" min="1" value="${editingComp?.tier ?? 1}"></label>
+                <label>Ascensos <input id="ac-asc" type="number" min="0" value="${editingComp?.ascensos ?? 0}"></label>
+                <label>Descensos <input id="ac-desc" type="number" min="0" value="${editingComp?.descensos ?? 0}"></label>
+                <label>Tema visual <select id="ac-theme"><option value="laliga" ${editingComp?.themeSlug === "laliga" ? "selected" : ""}>LaLiga</option><option value="champions" ${editingComp?.themeSlug === "champions" ? "selected" : ""}>Champions League</option><option value="europa" ${editingComp?.themeSlug === "europa" ? "selected" : ""}>Europa League</option><option value="custom-cup" ${editingComp?.themeSlug === "custom-cup" ? "selected" : ""}>Custom Cup (Personalizado)</option></select></label>
+                <label>Bono ingreso (€) <input id="ac-ing" type="number" min="0" value="${pr.porIngreso ?? 20000000}"><span class="field-help">Se suma al inscribir un club y se resta si sale.</span></label>
                 <label>Máximo Campeón (€) <input id="ac-prize" type="number" min="0" value="${pr.maxCampeon ?? 50000000}"></label>
-                <label>Variable de control (0–1) <input id="ac-fac" type="number" step="0.05" min="0" max="1" value="${pr.factorControl ?? 0.6}"><span class="field-help">Ej. 0.6 = cada puesto/ronda cobra el 60% del anterior.</span></label>
+                <label>Variable de control (0–1) <input id="ac-fac" type="number" step="0.05" min="0" max="1" value="${pr.factorControl ?? 0.6}"><span class="field-help">Ej. 0.6 = cada puesto/ronda cobra 60% del anterior.</span></label>
                 <label>Premio Victoria (€) <input id="ac-win" type="number" min="0" value="${pr.victoria ?? 2000000}"></label>
                 <label>Premio Empate (€) <input id="ac-draw" type="number" min="0" value="${pr.empate ?? 1000000}"></label>
                 <label>Fondo principal (Custom Cup) <input id="ac-pbg" type="color" value="${esc(tv.primaryBg || "#141824")}"></label>
@@ -2374,8 +2241,8 @@ function renderAdminView() {
                     return `<div class="admin-item-card">
                         <div class="admin-item-row">
                             <div>
-                                <strong>${esc(c.name)}</strong>
-                                <div class="field-help">${parts.length}/${c.maxParticipants || "—"} clubes · ${esc(c.format)} · Tema: ${esc(c.themeSlug)}</div>
+                                <strong>${esc(c.name)}</strong> ${c.esDivisionOficial ? `<span class="pill-badge">División Tier ${c.tier}</span>` : ""}
+                                <div class="field-help">${parts.length}/${c.maxParticipants || "—"} clubes · Ingreso: ${eur(c.premios?.porIngreso)} · Tema: ${esc(c.themeSlug)}</div>
                             </div>
                             <div style="display:flex;gap:6px;flex-wrap:wrap;">
                                 <button class="btn sec sm" data-ac-edit="${esc(c.id)}">Editar</button>
@@ -2394,6 +2261,50 @@ function renderAdminView() {
                   })
                   .join("")}
             </div>`;
+
+    document.getElementById("adm-s-add").onclick = async () => {
+      try {
+        const name = document.getElementById("adm-s-name").value.trim();
+        const retPct = Number(document.getElementById("adm-s-ret").value);
+        if (
+          !confirm(
+            `¿Crear "${name}" aplicando ${retPct}% de retención sobre el rendimiento actual?`,
+          )
+        )
+          return;
+        const res = await startNewSeasonWithTransition({
+          name,
+          retentionPct: retPct,
+          ligaConfig: state.ligaConfig,
+        });
+        selectSeason(res.newSeasonId);
+        showFeedback(
+          `Temporada "${name}" iniciada (${res.adjustedPlayers} jugadores ajustados).`,
+        );
+      } catch (e) {
+        showFeedback(e.message, true);
+      }
+    };
+
+    document.getElementById("adm-s-del").onclick = async () => {
+      try {
+        const cur = state.seasons.find((s) => s.id === state.seasonId);
+        if (!cur) throw new Error("No hay temporada seleccionada.");
+        const typed = prompt(
+          `ATENCIÓN: borrará "${cur.name}", sus ligas, copas, partidos y estadísticas de esta temporada.\nEscribe ELIMINAR para confirmar:`,
+        );
+        if (typed !== "ELIMINAR") return;
+        const res = await deleteSeasonCascade(cur.id);
+        state.seasonId = "";
+        state.activeCompId = "";
+        state.compViewOpen = false;
+        showFeedback(
+          `Temporada eliminada (${res.deletedDocs} registros borrados).`,
+        );
+      } catch (e) {
+        showFeedback(e.message, true);
+      }
+    };
 
     const updatePreview = () => {
       try {
@@ -2470,11 +2381,18 @@ function renderAdminView() {
         state.editingCompId = null;
         renderAdminView();
       };
+
     document.getElementById("adm-comp-form").onsubmit = async (e) => {
       e.preventDefault();
       try {
+        if (!state.seasonId)
+          throw new Error("Crea o selecciona una temporada primero.");
         const payload = {
           seasonId: state.seasonId,
+          esDivisionOficial: document.getElementById("ac-oficial").checked,
+          tier: Number(document.getElementById("ac-tier").value),
+          ascensos: Number(document.getElementById("ac-asc").value),
+          descensos: Number(document.getElementById("ac-desc").value),
           name: document.getElementById("ac-name").value,
           type: document.getElementById("ac-type").value,
           format: document.getElementById("ac-format").value,
@@ -2510,6 +2428,7 @@ function renderAdminView() {
         showFeedback(err.message, true);
       }
     };
+
     document.querySelectorAll("[data-ac-edit]").forEach((b) => {
       b.onclick = () => {
         state.editingCompId = b.dataset.acEdit;
@@ -2584,6 +2503,7 @@ function renderAdminView() {
     });
   }
 
+  // 3. REGLAS DE CLASIFICACIÓN
   if (state.adminTab === "rules") {
     const compMap = new Map(state.competitions.map((c) => [c.id, c]));
     const opts = state.competitions
@@ -2622,7 +2542,7 @@ function renderAdminView() {
         await createQualificationRule({
           seasonId: state.seasonId,
           sourceCompetitionId: src,
-          sourceDivisionId: compMap.get(src)?.divisionId || null,
+          sourceDivisionId: null,
           targetCompetitionId: document.getElementById("aqr-dst").value,
           rankFrom: Number(document.getElementById("aqr-from").value),
           rankTo: Number(document.getElementById("aqr-to").value),
@@ -2646,6 +2566,7 @@ function renderAdminView() {
     });
   }
 
+  // 4. AMISTOSOS (ADMIN / BOT)
   if (state.adminTab === "amistosos") {
     const opts = state.teams
       .map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`)
@@ -2720,6 +2641,7 @@ function renderAdminView() {
     });
   }
 
+  // 5. ECONOMÍA
   if (state.adminTab === "economy") {
     document.getElementById("atab-economy").innerHTML = `
             <h3>Liquidación de Premios y Movimientos</h3>
@@ -2785,125 +2707,35 @@ function renderAdminView() {
       }
     };
   }
-  if (state.adminTab === "backup") {
-    document.getElementById("atab-backup").innerHTML = `
-            <h3>Respaldo Manual (.json)</h3>
-            <p class="field-help" style="margin:4px 0 12px;">Descarga una copia completa de todas las colecciones nuevas antes de hacer cambios importantes.</p>
-            <div style="display:grid;gap:12px;margin-bottom:24px;">
-                <label style="display:flex;align-items:center;gap:8px;font-size:13px;">
-                    <input id="bkp-include-legacy" type="checkbox"> Incluir también lectura de datos antiguos (liga/liga_divisiones)
-                </label>
-                <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
-                    <button type="button" id="bkp-download" class="btn">Descargar Backup (.json)</button>
-                    <input id="bkp-file" type="file" accept=".json,application/json" style="max-width:280px;">
-                    <button type="button" id="bkp-restore" class="btn sec">Restaurar desde JSON</button>
-                </div>
-            </div>
 
-            <div style="border-top:2px solid rgba(220,38,38,.25);padding-top:18px;">
-                <h3 class="debt-text">Reinicio de Fábrica (Solo Colecciones Nuevas)</h3>
-                <p class="field-help" style="margin:4px 0 12px;">
-                    Borra todos los clubes, jugadores, divisiones, competiciones, partidos, estadísticas, movimientos, noticias y amistosos de prueba para empezar limpio con datos reales.
-                    <strong>No borra las colecciones antiguas (liga*).</strong>
-                </p>
-                <div class="form-grid-2" style="margin-bottom:12px;">
-                    <label>Nombre de la temporada inicial limpia
-                        <input id="rst-season-name" value="Temporada 1" placeholder="Déjalo vacío si no deseas crear temporada">
-                    </label>
-                    <label style="display:flex;align-items:center;gap:8px;align-self:end;">
-                        <input id="rst-auto-backup" type="checkbox" checked> Descargar backup automático antes de borrar
-                    </label>
-                </div>
-                <button type="button" id="rst-execute" class="btn" style="background:#b91c1c;">Reiniciar de fábrica</button>
-            </div>`;
-
-    document.getElementById("bkp-download").onclick = async () => {
-      try {
-        const includeLegacy =
-          document.getElementById("bkp-include-legacy").checked;
-        const res = await exportFullBackupJSON({
-          includeLegacy,
-          download: true,
-        });
-        showFeedback(`Backup descargado (${res.totalDocs} documentos).`);
-      } catch (err) {
-        showFeedback(err.message, true);
-      }
-    };
-
-    document.getElementById("bkp-restore").onclick = async () => {
-      try {
-        const file = document.getElementById("bkp-file").files[0];
-        if (!file) throw new Error("Selecciona primero un archivo .json.");
-        if (
-          !confirm(
-            "¿Restaurar los documentos desde este backup? Sobrescribirá los registros con el mismo ID.",
-          )
-        )
-          return;
-        const res = await restoreBackupJSON(file);
-        showFeedback(`Respaldo restaurado (${res.restoredCount} documentos).`);
-      } catch (err) {
-        showFeedback(err.message, true);
-      }
-    };
-
-    document.getElementById("rst-execute").onclick = async () => {
-      try {
-        const seasonName = document.getElementById("rst-season-name").value;
-        const autoBackup = document.getElementById("rst-auto-backup").checked;
-        const typed = prompt(
-          "ATENCIÓN: vas a eliminar todos los datos de prueba de las colecciones nuevas.\nEscribe REINICIAR DE FABRICA para confirmar:",
-        );
-        if (typed !== "REINICIAR DE FABRICA") return;
-
-        const res = await factoryResetNewDatabase({
-          createInitialSeasonName: seasonName,
-          autoDownloadBackup: autoBackup,
-        });
-        state.activeCompId = "";
-        state.compViewOpen = false;
-        state.editingTeamId = null;
-        state.editingDivisionId = null;
-        state.editingCompId = null;
-        state.statsByComp.clear();
-        state.seasonMatches = [];
-        if (res.newSeasonId) selectSeason(res.newSeasonId);
-        showFeedback(
-          `Reinicio completado (${res.deletedCount} registros eliminados). Base lista para datos reales.`,
-        );
-      } catch (err) {
-        showFeedback(err.message, true);
-      }
-    };
-  }
+  // 6. CONFIGURACIÓN DE CONSTANTES
   if (state.adminTab === "config") {
     const c = state.ligaConfig || DEFAULT_LIGA_CONFIG;
-    const ec = c.economia;
-    const sp = c.sectoresPuntos;
-    const pa = c.partidos;
-    const pr = c.premiosTemporada;
-    const br = c.basePorRango;
+    const ec = c.economia,
+      sp = c.sectoresPuntos,
+      pa = c.partidos,
+      pr = c.premiosTemporada,
+      br = c.basePorRango;
 
     document.getElementById("atab-config").innerHTML = `
             <h3>Configuración de Constantes (<code>config_liga/general</code>)</h3>
-            <p class="field-help" style="margin:4px 0 16px;">Estos valores se guardan en Firestore y rigen los cálculos tanto de la web como del bot de Discord.</p>
+            <p class="field-help" style="margin:4px 0 16px;">Estos valores rigen los cálculos de la web y del bot de Discord.</p>
             <form id="adm-cfg-form" style="display:grid;gap:20px;">
                 <div>
                     <h4 style="margin-bottom:8px;">Economía y Mercado</h4>
                     <div class="form-grid-2">
-                        <label>Multiplicador cláusula <input id="cg-clausula" type="number" step="0.1" min="1" value="${ec.multiplicadorClausula}"><span class="field-help">Cláusula = Valor × Multiplicador (por defecto 1.5).</span></label>
-                        <label>Penalización rango vencido (%) <input id="cg-vencido-pct" type="number" min="0" max="90" value="${ec.penalizacionRangoVencidoPct}"><span class="field-help">Descuento sobre cláusula al vencer rango (ej. 20%).</span></label>
-                        <label>Días vigencia del rango <input id="cg-dias" type="number" min="1" value="${ec.diasVigenciaRango}"></label>
+                        <label>Multiplicador cláusula <input id="cg-clausula" type="number" step="0.1" min="1" value="${ec.multiplicadorClausula}"></label>
+                        <label>Penalización rango vencido (%) <input id="cg-vencido-pct" type="number" min="0" max="90" value="${ec.penalizacionRangoVencidoPct}"></label>
+                        <label>Días vigencia rango <input id="cg-dias" type="number" min="1" value="${ec.diasVigenciaRango}"></label>
                         <label>Rendimiento mínimo <input id="cg-rmin" type="number" step="0.05" min="0.1" value="${ec.rendimientoMin}"></label>
                         <label>Rendimiento máximo <input id="cg-rmax" type="number" step="0.05" min="0.5" value="${ec.rendimientoMax}"></label>
                         <label>Cambio máx. por jornada (%) <input id="cg-cmax" type="number" min="1" value="${ec.cambioRendimientoMaxJornadaPct}"></label>
-                        <label>Umbral neutro partido <input id="cg-umbral" type="number" step="0.5" min="0" value="${ec.umbralRendimientoNeutro}"><span class="field-help">Cambio = puntos − umbral (por defecto 2).</span></label>
+                        <label>Umbral neutro partido <input id="cg-umbral" type="number" step="0.5" min="0" value="${ec.umbralRendimientoNeutro}"></label>
+                        <label>Retención rendimiento nueva temporada (%) <input id="cg-retencion" type="number" min="0" max="100" value="${ec.retencionRendimientoTemporadaPct ?? 50}"></label>
                     </div>
                 </div>
-
                 <div>
-                    <h4 style="margin-bottom:8px;">Puntos de Rendimiento por Sector y Posición</h4>
+                    <h4 style="margin-bottom:8px;">Puntos de Rendimiento por Sector</h4>
                     <div class="form-grid-2">
                         <label>Delanteros (DEL, EXT) · Gol <input id="cg-del-g" type="number" step="0.5" min="0" value="${sp.delantero.gol}"></label>
                         <label>Delanteros (DEL, EXT) · Asist. <input id="cg-del-a" type="number" step="0.5" min="0" value="${sp.delantero.asistencia}"></label>
@@ -2916,7 +2748,6 @@ function renderAdminView() {
                         <label>Portero (POR) · Parada <input id="cg-por-p" type="number" step="0.1" min="0" value="${sp.portero.parada}"></label>
                     </div>
                 </div>
-
                 <div>
                     <h4 style="margin-bottom:8px;">Partidos y Premios de Temporada</h4>
                     <div class="form-grid-2">
@@ -2925,16 +2756,15 @@ function renderAdminView() {
                         <label>Puntos Derrota <input id="cg-ploss" type="number" value="${pa.puntosDerrota}"></label>
                         <label>Walkover Goles Favor <input id="cg-wof" type="number" min="1" value="${pa.walkoverGolesFavor}"></label>
                         <label>Walkover Goles Contra <input id="cg-woc" type="number" min="0" value="${pa.walkoverGolesContra}"></label>
-                        <label>Balón Oro · Puntos Gol <input id="cg-bgol" type="number" min="0" value="${pr.balonGol}"></label>
-                        <label>Balón Oro · Puntos Asist. <input id="cg-basist" type="number" min="0" value="${pr.balonAsistencia}"></label>
-                        <label>Guante Oro · Puntos Atajada <input id="cg-gataj" type="number" min="0" value="${pr.guanteAtajada}"></label>
+                        <label>Balón Oro · Gol <input id="cg-bgol" type="number" min="0" value="${pr.balonGol}"></label>
+                        <label>Balón Oro · Asist. <input id="cg-basist" type="number" min="0" value="${pr.balonAsistencia}"></label>
+                        <label>Guante Oro · Atajada <input id="cg-gataj" type="number" min="0" value="${pr.guanteAtajada}"></label>
                         <label>Mejor Equipo · Victoria <input id="cg-eqw" type="number" value="${pr.equipoVictoria}"></label>
                         <label>Mejor Equipo · Empate <input id="cg-eqd" type="number" value="${pr.equipoEmpate}"></label>
                         <label>Mejor Equipo · Derrota <input id="cg-eql" type="number" value="${pr.equipoDerrota}"></label>
                         <label>Mejor Equipo · Gol <input id="cg-eqg" type="number" value="${pr.equipoGol}"></label>
                     </div>
                 </div>
-
                 <div>
                     <h4 style="margin-bottom:8px;">Valores Base por Rango (€)</h4>
                     <div class="form-grid-2">
@@ -2946,7 +2776,6 @@ function renderAdminView() {
                           .join("")}
                     </div>
                 </div>
-
                 <div style="display:flex;gap:10px;flex-wrap:wrap;">
                     <button type="submit" class="btn">Guardar configuración</button>
                     <button type="button" id="cg-reset" class="btn sec">Restaurar valores por defecto</button>
@@ -2976,6 +2805,9 @@ function renderAdminView() {
             ),
             umbralRendimientoNeutro: Number(
               document.getElementById("cg-umbral").value,
+            ),
+            retencionRendimientoTemporadaPct: Number(
+              document.getElementById("cg-retencion").value,
             ),
           },
           sectoresPuntos: {
@@ -3020,20 +2852,93 @@ function renderAdminView() {
           },
           basePorRango: nextBase,
         });
-        showFeedback(
-          "Configuración de constantes guardada en config_liga/general.",
-        );
+        showFeedback("Configuración guardada.");
       } catch (err) {
         showFeedback(err.message, true);
       }
     };
 
     document.getElementById("cg-reset").onclick = async () => {
-      if (!confirm("¿Restaurar todas las constantes a sus valores iniciales?"))
-        return;
+      if (!confirm("¿Restaurar todas las constantes?")) return;
       try {
         await saveLigaConfig(DEFAULT_LIGA_CONFIG);
         showFeedback("Constantes restauradas.");
+      } catch (err) {
+        showFeedback(err.message, true);
+      }
+    };
+  }
+
+  // 7. RESPALDO Y REINICIO
+  if (state.adminTab === "backup") {
+    document.getElementById("atab-backup").innerHTML = `
+            <h3>Respaldo Manual (.json)</h3>
+            <p class="field-help" style="margin:4px 0 12px;">Descarga una copia completa de todas las colecciones nuevas antes de hacer cambios importantes.</p>
+            <div style="display:grid;gap:12px;margin-bottom:24px;">
+                <label style="display:flex;align-items:center;gap:8px;font-size:13px;">
+                    <input id="bkp-include-legacy" type="checkbox"> Incluir también lectura de datos antiguos (liga/liga_divisiones)
+                </label>
+                <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+                    <button type="button" id="bkp-download" class="btn">Descargar Backup (.json)</button>
+                    <input id="bkp-file" type="file" accept=".json,application/json" style="max-width:280px;">
+                    <button type="button" id="bkp-restore" class="btn sec">Restaurar desde JSON</button>
+                </div>
+            </div>
+            <div style="border-top:2px solid rgba(220,38,38,.25);padding-top:18px;">
+                <h3 class="debt-text">Reinicio de Fábrica (Solo Colecciones Nuevas)</h3>
+                <p class="field-help" style="margin:4px 0 12px;">Borra todos los datos nuevos para empezar limpio con datos reales. No toca las colecciones antiguas.</p>
+                <div class="form-grid-2" style="margin-bottom:12px;">
+                    <label>Nombre de la temporada inicial limpia <input id="rst-season-name" value="Temporada 1"></label>
+                    <label style="display:flex;align-items:center;gap:8px;align-self:end;"><input id="rst-auto-backup" type="checkbox" checked> Descargar backup automático antes de borrar</label>
+                </div>
+                <button type="button" id="rst-execute" class="btn" style="background:#b91c1c;">Reiniciar de fábrica</button>
+            </div>`;
+
+    document.getElementById("bkp-download").onclick = async () => {
+      try {
+        const res = await exportFullBackupJSON({
+          includeLegacy: document.getElementById("bkp-include-legacy").checked,
+          download: true,
+        });
+        showFeedback(`Backup descargado (${res.totalDocs} documentos).`);
+      } catch (err) {
+        showFeedback(err.message, true);
+      }
+    };
+    document.getElementById("bkp-restore").onclick = async () => {
+      try {
+        const file = document.getElementById("bkp-file").files[0];
+        if (!file) throw new Error("Selecciona primero un archivo .json.");
+        if (!confirm("¿Restaurar los documentos desde este backup?")) return;
+        const res = await restoreBackupJSON(file);
+        showFeedback(`Respaldo restaurado (${res.restoredCount} documentos).`);
+      } catch (err) {
+        showFeedback(err.message, true);
+      }
+    };
+    document.getElementById("rst-execute").onclick = async () => {
+      try {
+        const seasonName = document.getElementById("rst-season-name").value;
+        const autoBackup = document.getElementById("rst-auto-backup").checked;
+        if (
+          prompt("Escribe REINICIAR DE FABRICA para confirmar:") !==
+          "REINICIAR DE FABRICA"
+        )
+          return;
+        const res = await factoryResetNewDatabase({
+          createInitialSeasonName: seasonName,
+          autoDownloadBackup: autoBackup,
+        });
+        state.activeCompId = "";
+        state.compViewOpen = false;
+        state.editingTeamId = null;
+        state.editingCompId = null;
+        state.statsByComp.clear();
+        state.seasonMatches = [];
+        if (res.newSeasonId) selectSeason(res.newSeasonId);
+        showFeedback(
+          `Reinicio completado (${res.deletedDocs || res.deletedCount} registros eliminados).`,
+        );
       } catch (err) {
         showFeedback(err.message, true);
       }
@@ -3065,10 +2970,6 @@ function selectSeason(id) {
   unsubStats = [];
 
   unsubSeason = [
-    subscribeDivisions(id, (list) => {
-      state.divisions = list;
-      renderActiveView();
-    }),
     subscribeQualificationRules(id, (list) => {
       state.qRules = list;
       renderActiveView();
