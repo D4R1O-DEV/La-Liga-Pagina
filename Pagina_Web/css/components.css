@@ -2374,4 +2374,10 @@
   color: #b91c1c;
 }
 
+.comp-custom-settings:not([hidden]) {
+  display: grid;
+  gap: 12px;
+}
+
+
 

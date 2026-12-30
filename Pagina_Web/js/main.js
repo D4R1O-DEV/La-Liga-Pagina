@@ -609,15 +609,26 @@ function renderHomeView() {
     (c) => c.format === "ROUND_ROBIN",
   );
   const leaguesToShow = roundRobinComps.slice(0, 2);
+  const getSeasonGoals = (j) =>
+    Number(
+      state.seasonId
+        ? j.statsBySeason?.[state.seasonId]?.goles
+        : j.stats?.goles,
+    ) || 0;
   const topScorers = [...state.jugadores]
-    .filter((j) => (j.stats?.goles || 0) > 0)
-    .sort((a, b) => (b.stats?.goles || 0) - (a.stats?.goles || 0))
+    .filter((j) => getSeasonGoals(j) > 0)
+    .sort((a, b) => getSeasonGoals(b) - getSeasonGoals(a))
     .slice(0, 5);
   const topMarket = [...state.jugadores]
     .sort((a, b) => (Number(b.valor) || 0) - (Number(a.valor) || 0))
     .slice(0, 5);
   const awards = computeSeasonAwards({
     seasonId: state.seasonId,
+    jugadores: state.jugadores,
+    teams: state.teams,
+    competitions: state.competitions,
+    matches: state.seasonMatches,
+    statsByCompetition: state.statsByComp,
     ligaConfig: state.ligaConfig,
   });
 
@@ -681,7 +692,7 @@ function renderHomeView() {
             topScorers.map((j) => ({
               name: j.apodo || j.robloxUser,
               logo: teamsMap.get(j.teamId)?.logoUrl,
-              val: `${j.stats?.goles || 0} goles`,
+              val: `${getSeasonGoals(j)} goles`,
             })),
           )
         : '<div class="field-help" style="color:#cbd5e1;">Sin goles registrados aún.</div>',
@@ -2007,6 +2018,11 @@ function renderAwardsView() {
 
   const awards = computeSeasonAwards({
     seasonId: state.seasonId,
+    jugadores: state.jugadores,
+    teams: state.teams,
+    competitions: state.competitions,
+    matches: state.seasonMatches,
+    statsByCompetition: state.statsByComp,
     ligaConfig: state.ligaConfig,
   });
   const list = awards[state.awardTab] || [];
@@ -2598,8 +2614,8 @@ function renderAdminView() {
                         </div>
                         <span class="field-help">Puedes dejar los campos multimedia vacíos</span>
                     </div>
-                    <label>Tema visual <select id="ac-theme"><option value="laliga" ${editingComp?.themeSlug === "laliga" ? "selected" : ""}>LaLiga (claro oficial)</option><option value="champions" ${editingComp?.themeSlug === "champions" ? "selected" : ""}>Champions League</option><option value="europa" ${editingComp?.themeSlug === "europa" ? "selected" : ""}>Europa League</option><option value="custom-cup" ${editingComp?.themeSlug === "custom-cup" ? "selected" : ""}>Custom Cup (colores y multimedia personalizados)</option></select></label>
-                    <div id="ac-custom-settings" style="display:grid;gap:12px;" ${editingComp?.themeSlug === "custom-cup" ? "" : "hidden"}>
+                    <label>Tema visual <select id="ac-theme"><option value="laliga" ${editingComp?.themeSlug === "laliga" ? "selected" : ""}>LaLiga (claro oficial)</option><option value="champions" ${editingComp?.themeSlug === "champions" ? "selected" : ""}>Champions League</option><option value="europa" ${editingComp?.themeSlug === "europa" ? "selected" : ""}>Europa League</option><option value="custom-cup" ${editingComp?.themeSlug === "custom-cup" ? "selected" : ""}>Custom Cup (colores y multimedia personalizados)</option></select><span class="field-help">Los temas LaLiga, Champions y Europa ya traen estilo predefinido. Elige <em>Custom Cup</em> para personalizar colores, logo, fondo y música.</span></label>
+                    <div id="ac-custom-settings" class="comp-custom-settings" ${editingComp?.themeSlug === "custom-cup" ? "" : "hidden"}>
                         <div class="form-grid-2" style="grid-template-columns:repeat(3,minmax(0,1fr));">
                             <label>Fondo principal <input id="ac-pbg" type="color" value="${esc(tv.primaryBg || "#141824")}"></label>
                             <label>Color acento <input id="ac-acc" type="color" value="${esc(tv.accentColor || "#ff4b44")}"></label>
