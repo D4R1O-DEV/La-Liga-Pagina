@@ -7,7 +7,11 @@ import {
 import { db } from "./firebase.js";
 import {
   calculateDynamicPrizes,
+  calculateGRL,
   calculateKnockoutPrizes,
+  DEFAULT_MULTIPLICADOR_POSICION,
+  POSICION_CUMULOS,
+  POSICIONES,
 } from "./models/schema.js";
 import {
   uploadAudioToCloudinary,
@@ -27,6 +31,7 @@ import { subscribeMovimientos, subscribeSeasons } from "./modules/divisions.js";
 import {
   addParticipantToCompetition,
   createCompetition,
+  deleteCompetitionCascade,
   deleteSeasonCascade,
   generateCompetitionFixtures,
   removeParticipantFromCompetition,
@@ -75,6 +80,7 @@ import {
   createAmistoso,
   deleteAmistoso,
   deleteNoticia,
+  reconcileAmistosoPrizes,
   saveAmistosoScore,
   saveNoticia,
   subscribeAmistosos,
@@ -107,6 +113,7 @@ const state = {
   activeCompId: "",
   editingTeamId: null,
   editingCompId: null,
+  confirmDeleteCompId: null,
   seasons: [],
   teams: [],
   jugadores: [],
@@ -359,6 +366,32 @@ const teamModal = document.getElementById("team-modal");
 document.getElementById("close-team-modal").onclick = () =>
   teamModal.classList.remove("active");
 
+function getGrlTierMeta(grl) {
+  const val = Math.round(Math.min(100, Math.max(0, Number(grl) || 0)));
+  if (val >= 85) return { val, cls: "grl-tier-elite", label: "Élite" };
+  if (val >= 70) return { val, cls: "grl-tier-high", label: "Alto" };
+  if (val >= 45) return { val, cls: "grl-tier-mid", label: "Medio" };
+  return { val, cls: "grl-tier-low", label: "Bajo" };
+}
+
+function renderGrlGauge(grl, { size = 52, numSize = 17 } = {}) {
+  const { val, cls, label } = getGrlTierMeta(grl);
+  const r = 19;
+  const circ = 2 * Math.PI * r;
+  const offset = circ * (1 - val / 100);
+  return `
+    <div class="grl-gauge ${cls}" style="--grl-size:${size}px;--grl-num-size:${numSize}px;" title="GRL ${val}/100 · Nivel ${label}">
+      <svg viewBox="0 0 44 44" aria-hidden="true">
+        <circle class="grl-gauge-track" cx="22" cy="22" r="${r}"></circle>
+        <circle class="grl-gauge-arc" cx="22" cy="22" r="${r}" stroke-dasharray="${circ.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"></circle>
+      </svg>
+      <div class="grl-gauge-inner">
+        <span class="grl-gauge-num">${val}</span>
+        <span class="grl-gauge-lbl">GRL</span>
+      </div>
+    </div>`;
+}
+
 window.openTeamModal = (teamId) => {
   const team = state.teams.find((t) => t.id === teamId);
   if (!team) return;
@@ -366,45 +399,134 @@ window.openTeamModal = (teamId) => {
   const roster = (team.playerIds || [])
     .map((pid) => jugMap.get(pid))
     .filter(Boolean);
-  state.competitions
+  const divs = state.competitions
     .filter(
       (c) =>
         c.esDivisionOficial && (c.participantTeamIds || []).includes(team.id),
     )
     .map((c) => c.name);
+  const ecCfg = state.ligaConfig?.economia || DEFAULT_LIGA_CONFIG.economia;
+  const minPerf = Number(ecCfg.rendimientoMin ?? 0.7);
+  const maxPerf = Number(ecCfg.rendimientoMax ?? 1.5);
 
+  const enrichedRoster = roster.map((p) => {
+    const grlVal = calculateGRL(p.rendimiento ?? 1, minPerf, maxPerf);
+    const sStats =
+      (state.seasonId && p.statsBySeason?.[state.seasonId]) || p.stats || {};
+    return {
+      ...p,
+      grlVal,
+      tier: getGrlTierMeta(grlVal),
+      sStats: {
+        partidos: Number(sStats.partidos) || 0,
+        goles: Number(sStats.goles) || 0,
+        asistencias: Number(sStats.asistencias) || 0,
+        paradas: Number(sStats.paradas) || 0,
+      },
+    };
+  });
+
+  const avgGrl = enrichedRoster.length
+    ? Math.round(
+        enrichedRoster.reduce((sum, p) => sum + p.grlVal, 0) /
+          enrichedRoster.length,
+      )
+    : 0;
+  const avgTier = getGrlTierMeta(avgGrl);
+
+  const groupDefs = [
+    { key: "PORTERO", title: "Porteros", positions: POSICION_CUMULOS.PORTERO },
+    { key: "DEFENSA", title: "Defensas", positions: POSICION_CUMULOS.DEFENSA },
+    { key: "MEDIO", title: "Mediocampo", positions: POSICION_CUMULOS.MEDIO },
+    { key: "OFENSIVA", title: "Ofensiva", positions: POSICION_CUMULOS.OFENSIVA },
+  ];
+
+  const groupedHtml = groupDefs
+    .map((g) => {
+      const members = enrichedRoster
+        .filter((p) =>
+          g.positions.includes(String(p.posicion || "").toUpperCase()),
+        )
+        .sort(
+          (a, b) => b.grlVal - a.grlVal || (b.valor || 0) - (a.valor || 0),
+        );
+      if (!members.length) return "";
+      return `
+        <div class="roster-group">
+          <div class="roster-group-head">
+            <span>${esc(g.title)}</span>
+            <span>${members.length}</span>
+          </div>
+          <div class="roster-grid">
+            ${members
+              .map(
+                (p) => `
+              <article class="roster-player-card ${p.tier.cls}">
+                <div class="roster-player-top">
+                  ${renderGrlGauge(p.grlVal, { size: 48, numSize: 16 })}
+                  <div class="roster-player-info">
+                    <div class="roster-player-name" title="${esc(p.apodo || p.robloxUser)}">${esc(p.apodo || p.robloxUser)}</div>
+                    <div class="roster-player-tags">
+                      <span class="roster-pos-tag" title="${esc(formatPosicionLabel(p.posicion))}">${esc(p.posicion)}</span>
+                      <span class="roster-rank-tag">${esc(formatRankLabel(p.rango))}</span>
+                    </div>
+                    <div class="field-help" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">@${esc(p.discordUser)} · ${esc(p.robloxUser)}</div>
+                  </div>
+                </div>
+                <div class="grl-meter-row">
+                  <div class="grl-meter-meta">
+                    <span>Nivel <strong>${esc(p.tier.label)}</strong></span>
+                    <span>Rend. ×${Number(p.rendimiento ?? 1).toFixed(2)}</span>
+                  </div>
+                  <div class="grl-meter-track">
+                    <div class="grl-meter-fill" style="width:${p.grlVal}%;"></div>
+                  </div>
+                </div>
+                <div class="roster-player-foot">
+                  <div class="roster-mini-stats">
+                    <span><strong>${p.sStats.partidos}</strong> PJ</span>
+                    <span><strong>${p.sStats.goles}</strong> G</span>
+                    <span><strong>${p.sStats.asistencias}</strong> A</span>
+                    <span><strong>${p.sStats.paradas}</strong> P</span>
+                  </div>
+                  <div class="roster-value-box">
+                    <strong>${eur(p.valor)}</strong>
+                  </div>
+                </div>
+              </article>`,
+              )
+              .join("")}
+          </div>
+        </div>`;
+    })
+    .join("");
+
+  const accent = team.primaryColor || "var(--laliga-red)";
   document.getElementById("team-modal-body").innerHTML = `
-        <div style="display:flex;align-items:center;gap:12px;">
-            ${safeUrl(team.logoUrl) ? `<img class="team-logo-mini" style="width:48px;height:48px;" src="${esc(safeUrl(team.logoUrl))}" alt="">` : `<span class="team-logo-mini" style="width:48px;height:48px;">${esc(team.name.slice(0, 2).toUpperCase())}</span>`}
-            <div>
-                <h3>${esc(team.name)}</h3>
+        <div class="club-modal-hero" style="--club-accent:${esc(accent)};">
+            ${safeUrl(team.logoUrl) ? `<img class="team-logo-mini" style="width:56px;height:56px;" src="${esc(safeUrl(team.logoUrl))}" alt="">` : `<span class="team-logo-mini" style="width:56px;height:56px;font-size:18px;">${esc(team.name.slice(0, 2).toUpperCase())}</span>`}
+            <div style="flex:1;min-width:0;">
+                <h3 style="margin:0;">${esc(team.name)}</h3>
                 <div class="field-help">${divs.length ? esc(divs.join(", ")) : "Sin división"} · Partidos asignados: ${(team.matchIds || []).length}</div>
             </div>
+            ${enrichedRoster.length ? renderGrlGauge(avgGrl, { size: 54, numSize: 18 }) : ""}
         </div>
-        <div class="${Number(team.presupuesto) < 0 ? "debt-text" : "ok-text"}">Presupuesto: ${eur(team.presupuesto)}</div>
-        <div><strong>Plantilla (${roster.length} / ${team.maxJugadores ?? 12}, mínimo ${team.minJugadores ?? 8})</strong></div>
-        <div style="display:grid;gap:8px;">
-            ${
-              roster
-                .map(
-                  (p) => `
-                <div class="admin-item-card" style="padding:10px 12px;">
-                    <div class="admin-item-row">
-                        <div>
-                            <strong>${esc(p.apodo || p.robloxUser)}</strong> · ${esc(p.posicion)} · ${esc(p.rango)}
-                            <div class="field-help">Discord: ${esc(p.discordUser)} · Roblox: ${esc(p.robloxUser)}</div>
-                        </div>
-                        <div style="text-align:right;font-size:12px;">
-                            <strong>${eur(p.valor)}</strong>
-                            <div class="field-help">G: ${p.stats?.goles || 0} · A: ${p.stats?.asistencias || 0} · P: ${p.stats?.paradas || 0}</div>
-                        </div>
-                    </div>
-                </div>
-            `,
-                )
-                .join("") ||
-              '<p class="field-help">Sin jugadores registrados.</p>'
-            }
+        <div class="club-modal-kpis">
+            <div class="club-modal-kpi">
+                <span class="meta-label">PRESUPUESTO</span>
+                <strong class="${Number(team.presupuesto) < 0 ? "debt-text" : "ok-text"}">${eur(team.presupuesto)}</strong>
+            </div>
+            <div class="club-modal-kpi">
+                <span class="meta-label">PLANTILLA</span>
+                <strong>${roster.length} / ${team.maxJugadores ?? 12} <span class="field-help" style="font-weight:600;">(mín ${team.minJugadores ?? 8})</span></strong>
+            </div>
+            <div class="club-modal-kpi ${avgTier.cls}">
+                <span class="meta-label">GRL MEDIO</span>
+                <strong style="color:${enrichedRoster.length ? "var(--grl-color)" : "var(--text-muted)"};">${enrichedRoster.length ? `${avgGrl} · ${avgTier.label}` : "—"}</strong>
+            </div>
+        </div>
+        <div style="display:grid;gap:12px;">
+            ${groupedHtml || '<p class="field-help">Sin jugadores registrados en este club.</p>'}
         </div>
     `;
   teamModal.classList.add("active");
@@ -689,36 +811,104 @@ document.getElementById("clubs-search").addEventListener("input", () => {
 
 function renderClubsView() {
   const q = document.getElementById("clubs-search").value.trim().toLowerCase();
-  const filtered = state.teams.filter(
-    (t) => !q || t.name.toLowerCase().includes(q),
-  );
+  const jugMap = new Map(state.jugadores.map((j) => [j.discordId, j]));
+  const ecCfg = state.ligaConfig?.economia || DEFAULT_LIGA_CONFIG.economia;
+  const minPerf = Number(ecCfg.rendimientoMin ?? 0.7);
+  const maxPerf = Number(ecCfg.rendimientoMax ?? 1.5);
+
+  const enrichedTeams = state.teams
+    .filter((t) => !q || t.name.toLowerCase().includes(q))
+    .map((t) => {
+      const roster = (t.playerIds || [])
+        .map((pid) => jugMap.get(pid))
+        .filter(Boolean);
+      const hasRoster = roster.length > 0;
+      const avgGrl = hasRoster
+        ? Math.round(
+            roster.reduce(
+              (sum, p) =>
+                sum + calculateGRL(p.rendimiento ?? 1, minPerf, maxPerf),
+              0,
+            ) / roster.length,
+          )
+        : 0;
+      const squadValue = roster.reduce(
+        (sum, p) => sum + (Number(p.valor) || 0),
+        0,
+      );
+      const divNames =
+        state.competitions
+          .filter(
+            (c) =>
+              c.esDivisionOficial &&
+              (c.participantTeamIds || []).includes(t.id),
+          )
+          .map((c) => c.name)
+          .join(", ") || "Sin división";
+      return {
+        team: t,
+        rosterCount: roster.length,
+        hasRoster,
+        avgGrl,
+        tier: getGrlTierMeta(avgGrl),
+        squadValue,
+        divNames,
+      };
+    })
+    .sort(
+      (a, b) =>
+        Number(b.hasRoster) - Number(a.hasRoster) ||
+        b.avgGrl - a.avgGrl ||
+        b.squadValue - a.squadValue ||
+        String(a.team.name).localeCompare(String(b.team.name), "es"),
+    );
 
   document.getElementById("clubs-directory-grid").innerHTML =
-    filtered
-      .map((t) => {
-        const divNames =
-          state.competitions
-            .filter(
-              (c) =>
-                c.esDivisionOficial &&
-                (c.participantTeamIds || []).includes(t.id),
-            )
-            .map((c) => c.name)
-            .join(", ") || "Sin división";
+    enrichedTeams
+      .map((item, idx) => {
+        const t = item.team;
         const logo = safeUrl(t.logoUrl);
+        const rankStr = String(idx + 1).padStart(2, "0");
+        const budgetCls = Number(t.presupuesto) < 0 ? "debt-text" : "ok-text";
         return `
-            <article class="club-dir-card" style="border-top-color:${esc(t.primaryColor || "#ff4b44")};" onclick="openTeamModal('${esc(t.id)}')">
-                <div style="display:flex;align-items:center;gap:12px;">
-                    ${logo ? `<img class="team-logo-mini" style="width:42px;height:42px;" src="${esc(logo)}" alt="">` : `<span class="team-logo-mini" style="width:42px;height:42px;">${esc(t.name.slice(0, 2).toUpperCase())}</span>`}
-                    <div>
-                        <strong style="font-size:15px;">${esc(t.name)}</strong>
-                        <div class="field-help">${esc(divNames)}</div>
+            <article class="club-dir-card ${idx < 3 && item.hasRoster ? "is-top-club" : ""}" style="border-top-color:${esc(t.primaryColor || "#ff4b44")};" onclick="openTeamModal('${esc(t.id)}')">
+                <div class="club-dir-head">
+                    <div class="club-dir-identity">
+                        <span class="club-dir-rank">${rankStr}</span>
+                        ${logo ? `<img class="team-logo-mini" style="width:44px;height:44px;flex:0 0 auto;" src="${esc(logo)}" alt="">` : `<span class="team-logo-mini" style="width:44px;height:44px;flex:0 0 auto;">${esc(t.name.slice(0, 2).toUpperCase())}</span>`}
+                        <div style="min-width:0;">
+                            <strong style="display:block;font-family:'Outfit',sans-serif;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(t.name)}</strong>
+                            <div class="field-help" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(item.divNames)}</div>
+                        </div>
+                    </div>
+                    ${
+                      item.hasRoster
+                        ? renderGrlGauge(item.avgGrl, { size: 52, numSize: 17 })
+                        : `<div class="club-dir-empty-grl" title="Sin jugadores registrados">—</div>`
+                    }
+                </div>
+                <div class="grl-meter-row ${item.hasRoster ? item.tier.cls : ""}">
+                    <div class="grl-meter-meta">
+                        <span>${item.hasRoster ? `GRL Medio · <strong>${esc(item.tier.label)}</strong>` : "Sin plantilla activa"}</span>
+                        <span>${item.hasRoster ? `Valor ${eur(item.squadValue)}` : "—"}</span>
+                    </div>
+                    <div class="grl-meter-track" style="${item.hasRoster ? "" : "background:var(--border-color);"}">
+                        <div class="grl-meter-fill" style="width:${item.hasRoster ? item.avgGrl : 0}%;"></div>
                     </div>
                 </div>
-                <div style="display:flex;justify-content:space-between;font-size:12px;border-top:1px solid var(--border-color);padding-top:10px;font-variant-numeric:tabular-nums;">
-                    <span>Plantilla: <strong>${(t.playerIds || []).length}/${t.maxJugadores ?? 12}</strong></span>
-                    <span>Partidos: <strong>${(t.matchIds || []).length}</strong></span>
-                    <span class="${Number(t.presupuesto) < 0 ? "debt-text" : "ok-text"}">${eur(t.presupuesto)}</span>
+                <div class="club-dir-stats-3">
+                    <div class="club-dir-stat">
+                        <span class="meta-label" style="font-size:9px;">PLANTILLA</span>
+                        <strong>${item.rosterCount}/${t.maxJugadores ?? 12}</strong>
+                    </div>
+                    <div class="club-dir-stat">
+                        <span class="meta-label" style="font-size:9px;">PARTIDOS</span>
+                        <strong>${(t.matchIds || []).length}</strong>
+                    </div>
+                    <div class="club-dir-stat">
+                        <span class="meta-label" style="font-size:9px;">CAJA</span>
+                        <strong class="${budgetCls}">${eur(t.presupuesto)}</strong>
+                    </div>
                 </div>
             </article>`;
       })
@@ -1202,6 +1392,7 @@ function renderKnockoutBoard(comp, compMatches, teamsMap) {
                 <label class="inc-stat-cell">GOL <input class="v-inc-g" type="number" min="0" value="${ev.goles || 0}"></label>
                 <label class="inc-stat-cell">ASI <input class="v-inc-a" type="number" min="0" value="${ev.asistencias || 0}"></label>
                 <label class="inc-stat-cell">PAR <input class="v-inc-s" type="number" min="0" value="${ev.paradas || 0}"></label>
+                <label class="inc-stat-cell">PTS <input class="v-inc-p" type="number" step="0.1" min="0" placeholder="—" value="${ev.puntaje ?? ""}"></label>
                 <button type="button" class="btn sec sm" onclick="this.closest('.v-inc-row').remove()">×</button>
             </div>`,
       )
@@ -1404,6 +1595,7 @@ function renderMatchCardHtml(m, teamRankMap = new Map()) {
             <label class="inc-stat-cell">GOL <input class="v-inc-g" type="number" min="0" value="${ev.goles || 0}"></label>
             <label class="inc-stat-cell">ASI <input class="v-inc-a" type="number" min="0" value="${ev.asistencias || 0}"></label>
             <label class="inc-stat-cell">PAR <input class="v-inc-s" type="number" min="0" value="${ev.paradas || 0}"></label>
+            <label class="inc-stat-cell">PTS <input class="v-inc-p" type="number" step="0.1" min="0" placeholder="—" value="${ev.puntaje ?? ""}"></label>
             <button type="button" class="btn sec sm" onclick="this.closest('.v-inc-row').remove()">×</button>
         </div>`,
     )
@@ -1416,7 +1608,7 @@ function renderMatchCardHtml(m, teamRankMap = new Map()) {
       ? list
           .map(
             (ev) =>
-              `<div><strong>${esc(jugMap.get(ev.jugadorId)?.apodo || ev.jugadorId)}</strong>: ${ev.goles}G ${ev.asistencias}A ${ev.paradas}P</div>`,
+              `<div><strong>${esc(jugMap.get(ev.jugadorId)?.apodo || ev.jugadorId)}</strong>: ${ev.goles}G ${ev.asistencias}A ${ev.paradas}P${ev.puntaje !== null && ev.puntaje !== undefined ? ` · ${ev.puntaje} PTS` : ""}</div>`,
           )
           .join("")
       : '<span class="field-help">Sin incidencias</span>';
@@ -1563,6 +1755,7 @@ function bindViewerMatchEvents(compMatches) {
                 <label class="inc-stat-cell">GOL <input class="v-inc-g" type="number" min="0" value="0"></label>
                 <label class="inc-stat-cell">ASI <input class="v-inc-a" type="number" min="0" value="0"></label>
                 <label class="inc-stat-cell">PAR <input class="v-inc-s" type="number" min="0" value="0"></label>
+                <label class="inc-stat-cell">PTS <input class="v-inc-p" type="number" step="0.1" min="0" placeholder="—" value=""></label>
                 <button type="button" class="btn sec sm" onclick="this.closest('.v-inc-row').remove()">×</button>
             `;
       row.querySelector(".v-inc-team").onchange = (e) => {
@@ -1596,13 +1789,21 @@ function bindViewerMatchEvents(compMatches) {
       );
       const events = rowsContainer
         ? [...rowsContainer.querySelectorAll(".v-inc-row")]
-            .map((r) => ({
-              teamId: r.querySelector(".v-inc-team").value,
-              jugadorId: r.querySelector(".v-inc-player").value,
-              goles: Number(r.querySelector(".v-inc-g").value) || 0,
-              asistencias: Number(r.querySelector(".v-inc-a").value) || 0,
-              paradas: Number(r.querySelector(".v-inc-s").value) || 0,
-            }))
+            .map((r) => {
+              const rawPts = r.querySelector(".v-inc-p")?.value;
+              const puntaje =
+                rawPts !== undefined && String(rawPts).trim() !== ""
+                  ? Number(rawPts)
+                  : null;
+              return {
+                teamId: r.querySelector(".v-inc-team").value,
+                jugadorId: r.querySelector(".v-inc-player").value,
+                goles: Number(r.querySelector(".v-inc-g").value) || 0,
+                asistencias: Number(r.querySelector(".v-inc-a").value) || 0,
+                paradas: Number(r.querySelector(".v-inc-s").value) || 0,
+                puntaje,
+              };
+            })
             .filter((e) => e.jugadorId)
         : mObj?.events || [];
 
@@ -1698,13 +1899,26 @@ function renderMarketView() {
     list
       .map((p) => {
         const st = formatEstadoMeta(p.estado);
+        const tier = getGrlTierMeta(p.grlCalculado ?? 50);
         return `
         <article class="market-card">
-            <div style="display:flex;align-items:center;gap:10px;">
-                ${safeUrl(p.teamLogo) ? `<img class="team-logo-mini" style="width:40px;height:40px;" src="${esc(safeUrl(p.teamLogo))}" alt="">` : `<span class="team-logo-mini" style="width:40px;height:40px;">${esc(p.teamName.slice(0, 2).toUpperCase())}</span>`}
-                <div>
-                    <div class="meta-label">${esc(p.teamName)}</div>
-                    <h4 style="margin:0;">${esc(p.apodo || p.robloxUser)}</h4>
+            <div class="market-card-head">
+                <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+                    ${safeUrl(p.teamLogo) ? `<img class="team-logo-mini" style="width:40px;height:40px;flex:0 0 auto;" src="${esc(safeUrl(p.teamLogo))}" alt="">` : `<span class="team-logo-mini" style="width:40px;height:40px;flex:0 0 auto;">${esc(p.teamName.slice(0, 2).toUpperCase())}</span>`}
+                    <div style="min-width:0;">
+                        <div class="meta-label" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(p.teamName)}</div>
+                        <h4 style="margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(p.apodo || p.robloxUser)}</h4>
+                    </div>
+                </div>
+                ${renderGrlGauge(tier.val, { size: 54, numSize: 18 })}
+            </div>
+            <div class="grl-meter-row ${tier.cls}">
+                <div class="grl-meter-meta">
+                    <span>Valoración <strong>${esc(tier.label)}</strong></span>
+                    <span>Rend. ×${Number(p.rendimiento ?? 1).toFixed(2)}</span>
+                </div>
+                <div class="grl-meter-track">
+                    <div class="grl-meter-fill" style="width:${tier.val}%;"></div>
                 </div>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:12px;">
@@ -1860,7 +2074,7 @@ document.querySelectorAll("#news-filters button").forEach((btn) => {
     state.newsFilter = btn.dataset.nfilter;
     document
       .querySelectorAll("#news-filters button")
-      .forEach((b) => b.classList.toggle("sec", b !== btn));
+      .forEach((b) => b.classList.toggle("active", b === btn));
     renderNewsView();
   };
 });
@@ -1941,11 +2155,58 @@ document.querySelectorAll("#amis-filters button").forEach((btn) => {
   };
 });
 
+function isFriendlyAccepted(a) {
+  const st = String(a?.status || "").toUpperCase();
+  const unacceptedStatuses = new Set([
+    "REJECTED",
+    "RECHAZADO",
+    "DECLINED",
+    "DECLINADO",
+    "CANCELLED",
+    "CANCELED",
+    "CANCELADO",
+    "EXPIRED",
+    "EXPIRADO",
+    "PROPOSED",
+    "PROPUESTO",
+    "REQUESTED",
+    "SOLICITADO",
+    "WAITING",
+    "PENDIENTE_ACEPTACION",
+    "NO_ACEPTADO",
+  ]);
+  if (unacceptedStatuses.has(st)) return false;
+  if (a?.aceptado === false || a?.accepted === false) return false;
+  return st === "PENDING" || st === "ACCEPTED" || st === "PLAYED";
+}
+
 function renderAmistososView() {
   const teamsMap = new Map(state.teams.map((t) => [t.id, t]));
-  const filtered = state.amistosos.filter(
-    (a) => state.amisFilter === "ALL" || a.status === state.amisFilter,
+  const filtered = state.amistosos.filter((a) => {
+    const st = String(a.status || "").toUpperCase();
+    if (state.amisFilter === "PLAYED") return st === "PLAYED";
+    if (state.amisFilter === "PENDING")
+      return isFriendlyAccepted(a) && (st === "PENDING" || st === "ACCEPTED");
+    return isFriendlyAccepted(a);
+  });
+
+  const friendlyPrize = Math.max(
+    0,
+    Math.round(Number(state.ligaConfig?.partidos?.premioAmistoso) || 0),
   );
+  const crestBgHtml = (team, name, side) => {
+    const logo = safeUrl(team?.logoUrl);
+    if (logo) {
+      return `<div class="fixture-crest-bg ${side}"><img src="${esc(logo)}" alt=""></div>`;
+    }
+    return `<div class="fixture-crest-bg ${side}"><span class="fixture-crest-bg-mono">${esc(String(name || "FC").slice(0, 2).toUpperCase())}</span></div>`;
+  };
+  const miniLogoHtml = (team, name) => {
+    const logo = safeUrl(team?.logoUrl);
+    return logo
+      ? `<img class="team-logo-mini" src="${esc(logo)}" alt="">`
+      : `<span class="team-logo-mini">${esc(String(name || "FC").slice(0, 2).toUpperCase())}</span>`;
+  };
 
   document.getElementById("amistosos-list").innerHTML =
     filtered
@@ -1956,12 +2217,19 @@ function renderAmistososView() {
         const v = aT?.name || a.awayTeamId;
         const statusCls =
           a.status === "PLAYED" ? "status-played" : "status-pending";
+        const prizeTag =
+          a.status === "PLAYED" && (friendlyPrize > 0 || a.premioPagado)
+            ? `<div class="field-help">${a.premioPagado ? `Premio pagado: ${eur(a.premioMonto)}` : `Premio pendiente: ${eur(friendlyPrize)}`}</div>`
+            : "";
         return `
-            <div class="match-card">
-                ${safeUrl(hT?.logoUrl) ? `<div class="fixture-crest-bg home"><img src="${esc(safeUrl(hT.logoUrl))}" alt=""></div>` : ""}
-                ${safeUrl(aT?.logoUrl) ? `<div class="fixture-crest-bg away"><img src="${esc(safeUrl(aT.logoUrl))}" alt=""></div>` : ""}
-                <div class="match-main-row">
-                    <div class="match-team home"><span>${esc(h)}</span>${safeUrl(hT?.logoUrl) ? `<img class="team-logo-mini" src="${esc(safeUrl(hT.logoUrl))}" alt="">` : ""}</div>
+            <div class="match-card amistoso-card">
+                ${crestBgHtml(hT, h, "home")}
+                ${crestBgHtml(aT, v, "away")}
+                <div class="match-main-row amistoso-row">
+                    <div class="match-team home">
+                        <span>${esc(h)}</span>
+                        ${miniLogoHtml(hT, h)}
+                    </div>
                     <div class="match-center">
                         <span class="pill-badge ${statusCls}">AMISTOSO · ${esc(a.status)}</span>
                         <div style="display:flex;gap:6px;align-items:center;">
@@ -1969,9 +2237,13 @@ function renderAmistososView() {
                             <strong>:</strong>
                             <input class="score-input" type="number" min="0" data-aas="${esc(a.id)}" value="${a.awayScore ?? ""}" ${!state.auth.canEditMatches ? "disabled" : ""}>
                         </div>
+                        ${prizeTag}
                         ${state.auth.canEditMatches ? `<button class="btn sm" data-asave="${esc(a.id)}">Guardar marcador</button>` : ""}
                     </div>
-                    <div class="match-team">${safeUrl(aT?.logoUrl) ? `<img class="team-logo-mini" src="${esc(safeUrl(aT.logoUrl))}" alt="">` : ""}<span>${esc(v)}</span></div>
+                    <div class="match-team">
+                        ${miniLogoHtml(aT, v)}
+                        <span>${esc(v)}</span>
+                    </div>
                 </div>
             </div>`;
       })
@@ -1987,6 +2259,7 @@ function renderAmistososView() {
             .value,
           awayScore: document.querySelector(`[data-aas="${CSS.escape(id)}"]`)
             .value,
+          ligaConfig: state.ligaConfig,
         });
         showFeedback("Amistoso actualizado.");
       } catch (e) {
@@ -2040,48 +2313,96 @@ function renderAdminView() {
         .join("");
 
     document.getElementById("atab-clubs").innerHTML = `
-            <h3>${editingTeam ? `Editando Club: ${esc(editingTeam.name)}` : "Crear Club"}</h3>
-            <p class="field-help" style="margin:4px 0 12px;">Crea clubes independientes y asigna sus jugadores respetando su tope máximo.</p>
-            <form id="adm-team-form" class="form-grid-2" style="margin-bottom:18px;">
-                <label>Nombre del club <input id="adm-t-name" value="${esc(editingTeam?.name || "")}" required></label>
-                <label>Discord Role ID <input id="adm-t-role" value="${esc(editingTeam?.discordRoleId || "")}" placeholder="ID del rol en Discord"><span class="field-help">Vincula el rol del club con el bot.</span></label>
-                <label>Color primario <input id="adm-t-color" type="color" value="${esc(editingTeam?.primaryColor || "#ff4b44")}"></label>
-                <label>URL Escudo <input id="adm-t-logo" value="${esc(editingTeam?.logoUrl || "")}" placeholder="https://..."></label>
-                <label>Subir escudo (Cloudinary) <input id="adm-t-file" type="file" accept="image/*"></label>
-                <label>Mínimo de jugadores <input id="adm-t-min" type="number" min="1" value="${editingTeam?.minJugadores ?? 8}"></label>
-                <label>Máximo de jugadores <input id="adm-t-max" type="number" min="1" value="${editingTeam?.maxJugadores ?? 12}"><span class="field-help">Tope estricto al fichar o asignar jugadores.</span></label>
-                <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;">
-                    <button type="button" id="adm-t-up" class="btn sec">Subir imagen</button>
-                    <button type="submit" class="btn">${editingTeam ? "Guardar cambios" : "Crear club"}</button>
-                    ${editingTeam ? '<button type="button" id="adm-t-cancel" class="btn sec">Cancelar</button>' : ""}
-                </div>
-            </form>
-            <div style="display:grid;gap:10px;">
-                ${state.teams
-                  .map(
-                    (t) => `
-                    <div class="admin-item-card">
-                        <div class="admin-item-row">
+            <h3>${editingTeam ? `Editando Club: ${esc(editingTeam.name)}` : "Gestión de Clubes"}</h3>
+            <p class="field-help" style="margin:4px 0 12px;">Crea clubes independientes, configura su límite de plantilla y asigna o libera jugadores.</p>
+            <div class="comp-form-stack">
+                <details class="comp-guide">
+                    <summary><span>¿Primera vez gestionando clubes? Ver mini-guía rápida</span><span style="font-size:11px;font-weight:700;">Mostrar / ocultar ▾</span></summary>
+                    <ol class="comp-guide-steps">
+                        <li><strong>Crear club:</strong> completa el nombre, el mínimo/máximo de jugadores y el <em>Discord Role ID</em> (si quieres sincronizarlo con el bot).</li>
+                        <li><strong>Escudo opcional:</strong> puedes pegar una URL directa o subir una imagen a Cloudinary usando el botón <em>Subir imagen</em>.</li>
+                        <li><strong>Gestionar plantillas:</strong> abajo, en cada tarjeta de club, elige un jugador libre del desplegable y pulsa <em>Asignar jugador</em>, o pulsa la <code>×</code> junto a su nombre para liberarlo.</li>
+                    </ol>
+                </details>
+
+                <form id="adm-team-form" class="comp-form-stack" style="margin-bottom:0;">
+                    <div class="comp-form-section">
+                        <div class="comp-form-section-head">
                             <div>
-                                <strong>${esc(t.name)}</strong>
-                                <div class="field-help">Plantilla: ${(t.playerIds || []).length}/${t.maxJugadores ?? 12} · Partidos: ${(t.matchIds || []).length} · Rol: ${esc(t.discordRoleId || "—")}</div>
+                                <div class="comp-form-step">Paso 1</div>
+                                <h4>${editingTeam ? "Editar datos del club" : "Datos del club"}</h4>
                             </div>
-                            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-                                <span class="${Number(t.presupuesto) < 0 ? "debt-text" : "ok-text"}">${eur(t.presupuesto)}</span>
-                                <button class="btn sec sm" data-adm-edit-team="${esc(t.id)}">Editar</button>
-                                <button class="btn sec sm" data-adm-del-team="${esc(t.id)}">Eliminar</button>
+                            <span class="field-help">Identidad, rol en Discord y cupo de plantilla</span>
+                        </div>
+                        <div class="form-grid-2">
+                            <label>Nombre del club <input id="adm-t-name" value="${esc(editingTeam?.name || "")}" placeholder="Ej. Real Madrid CF" required></label>
+                            <label>Discord Role ID <input id="adm-t-role" value="${esc(editingTeam?.discordRoleId || "")}" placeholder="ID del rol en Discord"><span class="field-help">Vincula el rol del club con el bot.</span></label>
+                            <label>Mínimo de jugadores <input id="adm-t-min" type="number" min="1" value="${editingTeam?.minJugadores ?? 8}"><span class="field-help">Referencia mínima recomendada para competir.</span></label>
+                            <label>Máximo de jugadores <input id="adm-t-max" type="number" min="1" value="${editingTeam?.maxJugadores ?? 12}"><span class="field-help">Tope estricto al fichar o asignar jugadores.</span></label>
+                            <label>Color primario <input id="adm-t-color" type="color" value="${esc(editingTeam?.primaryColor || "#ff4b44")}"></label>
+                        </div>
+                    </div>
+
+                    <div class="comp-form-section">
+                        <div class="comp-form-section-head">
+                            <div>
+                                <div class="comp-form-step">Paso 2 · Opcional</div>
+                                <h4>Escudo del club</h4>
                             </div>
+                            <span class="field-help">Pega una URL o sube una imagen</span>
                         </div>
-                        <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                            ${(t.playerIds || []).map((pid) => `<span class="pill-badge">${esc(jugMap.get(pid)?.apodo || pid)} <button style="border:0;background:none;color:inherit;cursor:pointer;" data-adm-rem-p="${esc(t.id)}|${esc(pid)}">×</button></span>`).join("")}
+                        <div class="comp-media-row">
+                            <label>URL Escudo <input id="adm-t-logo" value="${esc(editingTeam?.logoUrl || "")}" placeholder="https://..."></label>
+                            <label>Archivo de imagen <input id="adm-t-file" type="file" accept="image/*"></label>
+                            <button type="button" id="adm-t-up" class="btn sec sm">Subir imagen</button>
                         </div>
-                        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                            <select data-adm-sel-p="${esc(t.id)}" style="flex:1;min-width:180px;">${freeOpts}</select>
-                            <button class="btn sec sm" data-adm-add-p="${esc(t.id)}">Asignar jugador</button>
+                    </div>
+
+                    <div class="comp-form-actions">
+                        <button type="submit" class="btn">${editingTeam ? "Guardar cambios" : "Crear club"}</button>
+                        ${editingTeam ? '<button type="button" id="adm-t-cancel" class="btn sec">Cancelar</button>' : ""}
+                    </div>
+                </form>
+
+                <div class="comp-form-section">
+                    <div class="comp-form-section-head">
+                        <div>
+                            <div class="comp-form-step">Directorio</div>
+                            <h4>Clubes registrados (${state.teams.length})</h4>
                         </div>
-                    </div>`,
-                  )
-                  .join("")}
+                        <span class="field-help">Edita datos o administra las plantillas</span>
+                    </div>
+                    <div style="display:grid;gap:10px;">
+                        ${
+                          state.teams
+                            .map(
+                              (t) => `
+                            <div class="admin-item-card">
+                                <div class="admin-item-row">
+                                    <div>
+                                        <strong>${esc(t.name)}</strong>
+                                        <div class="field-help">Plantilla: ${(t.playerIds || []).length}/${t.maxJugadores ?? 12} · Partidos: ${(t.matchIds || []).length} · Rol: ${esc(t.discordRoleId || "—")}</div>
+                                    </div>
+                                    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                                        <span class="${Number(t.presupuesto) < 0 ? "debt-text" : "ok-text"}">${eur(t.presupuesto)}</span>
+                                        <button class="btn sec sm" data-adm-edit-team="${esc(t.id)}">Editar</button>
+                                        <button class="btn sec sm" data-adm-del-team="${esc(t.id)}">Eliminar</button>
+                                    </div>
+                                </div>
+                                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                    ${(t.playerIds || []).map((pid) => `<span class="pill-badge">${esc(jugMap.get(pid)?.apodo || pid)} <button style="border:0;background:none;color:inherit;cursor:pointer;" data-adm-rem-p="${esc(t.id)}|${esc(pid)}">×</button></span>`).join("")}
+                                </div>
+                                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                                    <select data-adm-sel-p="${esc(t.id)}" style="flex:1;min-width:180px;">${freeOpts}</select>
+                                    <button class="btn sec sm" data-adm-add-p="${esc(t.id)}">Asignar jugador</button>
+                                </div>
+                            </div>`,
+                            )
+                            .join("") ||
+                          '<p class="field-help">Aún no hay clubes creados.</p>'
+                        }
+                    </div>
+                </div>
             </div>`;
 
     document.getElementById("adm-t-up").onclick = async () => {
@@ -2182,53 +2503,134 @@ function renderAdminView() {
     const warnings = validateOfficialPyramidWarnings(state.competitions);
 
     document.getElementById("atab-competitions").innerHTML = `
-            <div class="admin-item-card" style="margin-bottom:18px;background:var(--bg-subcard);">
-                <h4>Gestión de Temporada</h4>
-                <p class="field-help">Al iniciar una nueva temporada, las estadísticas por temporada vuelven a 0 y cada jugador conserva el % configurado sobre la diferencia de su valor base.</p>
+            <div class="comp-form-section" style="margin-bottom:18px;">
+                <div class="comp-form-section-head">
+                    <div>
+                        <div class="comp-form-step">Temporada activa</div>
+                        <h4>Gestión de Temporada</h4>
+                    </div>
+                    <span class="field-help">Crea una nueva o elimina la actual</span>
+                </div>
+                <p class="field-help" style="margin:0;">Al iniciar una nueva temporada, las estadísticas vuelven a 0 y cada jugador conserva el % configurado de su rendimiento respecto al valor base.</p>
                 <div class="form-grid-2">
                     <label>Nueva temporada <input id="adm-s-name" placeholder="Ej. Temporada 2"></label>
                     <label>Retención de rendimiento (%) <input id="adm-s-ret" type="number" min="0" max="100" value="${retPctDefault}"></label>
-                    <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;grid-column:1/-1;">
-                        <button type="button" id="adm-s-add" class="btn">Iniciar nueva temporada (con transición)</button>
-                        <button type="button" id="adm-s-del" class="btn sec" style="color:#dc2626;border-color:#fca5a5;">Eliminar temporada actual</button>
-                    </div>
+                </div>
+                <div class="comp-form-actions">
+                    <button type="button" id="adm-s-add" class="btn">Iniciar nueva temporada (con transición)</button>
+                    <button type="button" id="adm-s-del" class="btn sec" style="color:#dc2626;border-color:#fca5a5;">Eliminar temporada actual</button>
                 </div>
             </div>
             ${warnings.length ? `<div class="admin-item-card debt-text" style="margin-bottom:14px;">${warnings.map(esc).join("<br>")}</div>` : ""}
             <h3>${editingComp ? `Editando: ${esc(editingComp.name)}` : "Crear Liga, División Oficial o Torneo"}</h3>
             <p class="field-help" style="margin:4px 0 12px;">Marca "Es División Oficial" si forma parte de la pirámide de ascensos/descensos.</p>
-            <form id="adm-comp-form" class="form-grid-2" style="margin-bottom:18px;">
-                <label style="display:flex;align-items:center;gap:8px;grid-column:1/-1;"><input id="ac-oficial" type="checkbox" ${editingComp?.esDivisionOficial ? "checked" : ""}> Es División Oficial (pirámide de liga)</label>
-                <label>Nombre <input id="ac-name" value="${esc(editingComp?.name || "")}" required></label>
-                <label>Tipo <select id="ac-type"><option value="LEAGUE" ${editingComp?.type === "LEAGUE" ? "selected" : ""}>Liga</option><option value="CUP" ${editingComp?.type === "CUP" ? "selected" : ""}>Copa</option></select></label>
-                <label>Formato <select id="ac-format"><option value="ROUND_ROBIN" ${editingComp?.format === "ROUND_ROBIN" ? "selected" : ""}>Round Robin</option><option value="KNOCKOUT" ${editingComp?.format === "KNOCKOUT" ? "selected" : ""}>Eliminación Directa</option><option value="GROUP_AND_KNOCKOUT" ${editingComp?.format === "GROUP_AND_KNOCKOUT" ? "selected" : ""}>Grupos + Eliminación</option></select></label>
-                <label>Cupos máximos <input id="ac-max" type="number" min="2" value="${editingComp?.maxParticipants ?? 8}"><span class="field-help">Par >= 2 en ligas; potencia de 2 en copas.</span></label>
-                <label>Tier (si es división) <input id="ac-tier" type="number" min="1" value="${editingComp?.tier ?? 1}"></label>
-                <label>Ascensos <input id="ac-asc" type="number" min="0" value="${editingComp?.ascensos ?? 0}"></label>
-                <label>Descensos <input id="ac-desc" type="number" min="0" value="${editingComp?.descensos ?? 0}"></label>
-                <label>Tema visual <select id="ac-theme"><option value="laliga" ${editingComp?.themeSlug === "laliga" ? "selected" : ""}>LaLiga</option><option value="champions" ${editingComp?.themeSlug === "champions" ? "selected" : ""}>Champions League</option><option value="europa" ${editingComp?.themeSlug === "europa" ? "selected" : ""}>Europa League</option><option value="custom-cup" ${editingComp?.themeSlug === "custom-cup" ? "selected" : ""}>Custom Cup (Personalizado)</option></select></label>
-                <label>Bono ingreso (€) <input id="ac-ing" type="number" min="0" value="${pr.porIngreso ?? 20000000}"><span class="field-help">Se suma al inscribir un club y se resta si sale.</span></label>
-                <label>Máximo Campeón (€) <input id="ac-prize" type="number" min="0" value="${pr.maxCampeon ?? 50000000}"></label>
-                <label>Variable de control (0–1) <input id="ac-fac" type="number" step="0.05" min="0" max="1" value="${pr.factorControl ?? 0.6}"><span class="field-help">Ej. 0.6 = cada puesto/ronda cobra 60% del anterior.</span></label>
-                <label>Premio Victoria (€) <input id="ac-win" type="number" min="0" value="${pr.victoria ?? 2000000}"></label>
-                <label>Premio Empate (€) <input id="ac-draw" type="number" min="0" value="${pr.empate ?? 1000000}"></label>
-                <label>Fondo principal (Custom Cup) <input id="ac-pbg" type="color" value="${esc(tv.primaryBg || "#141824")}"></label>
-                <label>Color acento (Custom Cup) <input id="ac-acc" type="color" value="${esc(tv.accentColor || "#ff4b44")}"></label>
-                <label>Color borde (Custom Cup) <input id="ac-brd" type="color" value="${esc(tv.cardBorder || "#334155")}"></label>
-                <label>URL Logo copa <input id="ac-logo" value="${esc(tv.logoUrl || "")}" placeholder="https://..."></label>
-                <label>Subir Logo (Cloudinary) <input id="ac-logo-file" type="file" accept="image/*"></label>
-                <label>URL Fondo banner <input id="ac-bg" value="${esc(tv.bannerBgUrl || "")}" placeholder="https://..."></label>
-                <label>Subir Fondo (Cloudinary) <input id="ac-bg-file" type="file" accept="image/*"></label>
-                <label>URL Música entrada (.mp3) <input id="ac-audio" value="${esc(tv.audioUrl || "")}" placeholder="https://..."></label>
-                <label>Subir Audio (Cloudinary) <input id="ac-audio-file" type="file" accept="audio/*"></label>
-                <label style="display:flex;align-items:center;gap:8px;"><input id="ac-double" type="checkbox" ${editingComp?.isDoubleRound ? "checked" : ""}> Ida y vuelta</label>
-                <div id="adm-prize-preview" style="grid-column:1/-1;" class="field-help"></div>
-                <div style="grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;">
-                    <button type="button" id="ac-up-logo" class="btn sec sm">Subir logo</button>
-                    <button type="button" id="ac-up-bg" class="btn sec sm">Subir fondo</button>
-                    <button type="button" id="ac-up-audio" class="btn sec sm">Subir audio</button>
+            <form id="adm-comp-form" class="comp-form-stack">
+                <details class="comp-guide">
+                    <summary><span>¿Primera vez creando una competición? Ver mini-guía rápida</span><span style="font-size:11px;font-weight:700;">Mostrar / ocultar ▾</span></summary>
+                    <ol class="comp-guide-steps">
+                        <li><strong>Para una Liga / División:</strong> elige Tipo <em>Liga</em>, Formato <em>Round Robin</em>, cupo <strong>par</strong> (ej. 8 o 12) y activa <em>Es División Oficial</em> para habilitar Tier, ascensos y descensos.</li>
+                        <li><strong>Para una Copa / Torneo:</strong> elige Tipo <em>Copa</em>, Formato <em>Eliminación Directa</em> (o <em>Grupos + Eliminación</em>) y un cupo potencia de 2 (4, 8, 16 o 32).</li>
+                        <li><strong>Premios y estética:</strong> define cuánto gana el campeón y el factor (ej. <code>0.6</code> = cada puesto cobra el 60% del anterior). Solo si eliges tema <em>Custom Cup</em> aparecerán los selectores de color.</li>
+                        <li><strong>Último paso (abajo):</strong> después de crearla, inscribe los clubes en su tarjeta (o importa clasificados) y pulsa <strong>Generar Fixture</strong>.</li>
+                    </ol>
+                </details>
+
+                <div class="comp-form-section">
+                    <div class="comp-form-section-head">
+                        <div>
+                            <div class="comp-form-step">Paso 1</div>
+                            <h4>Datos básicos</h4>
+                        </div>
+                        <span class="field-help">Nombre, tipo de torneo y cantidad de clubes</span>
+                    </div>
+                    <div class="form-grid-2">
+                        <label>Nombre <input id="ac-name" value="${esc(editingComp?.name || "")}" placeholder="Ej. Primera División o Copa de Oro" required></label>
+                        <label>Tipo <select id="ac-type"><option value="LEAGUE" ${editingComp?.type === "LEAGUE" ? "selected" : ""}>Liga</option><option value="CUP" ${editingComp?.type === "CUP" ? "selected" : ""}>Copa</option></select></label>
+                        <label>Formato <select id="ac-format"><option value="ROUND_ROBIN" ${editingComp?.format === "ROUND_ROBIN" ? "selected" : ""}>Round Robin (todos contra todos)</option><option value="KNOCKOUT" ${editingComp?.format === "KNOCKOUT" ? "selected" : ""}>Eliminación Directa (llaves)</option><option value="GROUP_AND_KNOCKOUT" ${editingComp?.format === "GROUP_AND_KNOCKOUT" ? "selected" : ""}>Grupos + Eliminación</option></select></label>
+                        <label>Cupos máximos <input id="ac-max" type="number" min="2" value="${editingComp?.maxParticipants ?? 8}"><span class="field-help">Par >= 2 en ligas; 4, 8, 16 o 32 en copas.</span></label>
+                    </div>
+                    <div class="comp-check-row">
+                        <label class="comp-check-pill"><input id="ac-oficial" type="checkbox" ${editingComp?.esDivisionOficial ? "checked" : ""}> Es División Oficial (ascensos/descensos)</label>
+                        <label class="comp-check-pill"><input id="ac-double" type="checkbox" ${editingComp?.isDoubleRound ? "checked" : ""}> Ida y vuelta (doble vuelta)</label>
+                    </div>
+                </div>
+
+                <div class="comp-form-section" id="ac-sec-pyramid" ${editingComp?.esDivisionOficial ? "" : "hidden"}>
+                    <div class="comp-form-section-head">
+                        <div>
+                            <div class="comp-form-step">Paso 2</div>
+                            <h4>Pirámide de divisiones</h4>
+                        </div>
+                        <span class="field-help">Tier 1 = Primera, Tier 2 = Segunda, etc.</span>
+                    </div>
+                    <div class="form-grid-2" style="grid-template-columns:repeat(3,minmax(0,1fr));">
+                        <label>Tier <input id="ac-tier" type="number" min="1" value="${editingComp?.tier ?? 1}"></label>
+                        <label>Ascensos <input id="ac-asc" type="number" min="0" value="${editingComp?.ascensos ?? 0}"></label>
+                        <label>Descensos <input id="ac-desc" type="number" min="0" value="${editingComp?.descensos ?? 0}"></label>
+                    </div>
+                </div>
+
+                <div class="comp-form-section">
+                    <div class="comp-form-section-head">
+                        <div>
+                            <div class="comp-form-step">Paso 3</div>
+                            <h4>Premios y economía (€)</h4>
+                        </div>
+                        <span class="field-help">Se calcula automáticamente el reparto completo</span>
+                    </div>
+                    <div class="form-grid-2">
+                        <label>Bono por inscribirse (€) <input id="ac-ing" type="number" min="0" value="${pr.porIngreso ?? 20000000}"><span class="field-help">Se suma al entrar un club y se resta si sale.</span></label>
+                        <label>Premio máximo Campeón (€) <input id="ac-prize" type="number" min="0" value="${pr.maxCampeon ?? 50000000}"><span class="field-help">Base para calcular los demás puestos/rondas.</span></label>
+                        <label>Factor de reparto (0–1) <input id="ac-fac" type="number" step="0.05" min="0" max="1" value="${pr.factorControl ?? 0.6}"><span class="field-help">Ej. 0.6 = cada puesto/ronda cobra 60% del anterior.</span></label>
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                            <label>Por Victoria (€) <input id="ac-win" type="number" min="0" value="${pr.victoria ?? 2000000}"></label>
+                            <label>Por Empate (€) <input id="ac-draw" type="number" min="0" value="${pr.empate ?? 1000000}"></label>
+                        </div>
+                    </div>
+                    <div id="adm-prize-preview" class="comp-prize-box"></div>
+                </div>
+
+                <div class="comp-form-section">
+                    <div class="comp-form-section-head">
+                        <div>
+                            <div class="comp-form-step">Paso 4 · Opcional</div>
+                            <h4>Apariencia, logo y música</h4>
+                        </div>
+                        <span class="field-help">Puedes dejar los campos multimedia vacíos</span>
+                    </div>
+                    <label>Tema visual <select id="ac-theme"><option value="laliga" ${editingComp?.themeSlug === "laliga" ? "selected" : ""}>LaLiga (claro oficial)</option><option value="champions" ${editingComp?.themeSlug === "champions" ? "selected" : ""}>Champions League</option><option value="europa" ${editingComp?.themeSlug === "europa" ? "selected" : ""}>Europa League</option><option value="custom-cup" ${editingComp?.themeSlug === "custom-cup" ? "selected" : ""}>Custom Cup (colores y multimedia personalizados)</option></select></label>
+                    <div id="ac-custom-settings" style="display:grid;gap:12px;" ${editingComp?.themeSlug === "custom-cup" ? "" : "hidden"}>
+                        <div class="form-grid-2" style="grid-template-columns:repeat(3,minmax(0,1fr));">
+                            <label>Fondo principal <input id="ac-pbg" type="color" value="${esc(tv.primaryBg || "#141824")}"></label>
+                            <label>Color acento <input id="ac-acc" type="color" value="${esc(tv.accentColor || "#ff4b44")}"></label>
+                            <label>Color borde <input id="ac-brd" type="color" value="${esc(tv.cardBorder || "#334155")}"></label>
+                        </div>
+                        <details>
+                            <summary style="cursor:pointer;font-size:12px;font-weight:800;color:var(--text-muted);padding:4px 0;">Subir o pegar URLs de logo, fondo y música ▾</summary>
+                            <div style="display:grid;gap:10px;margin-top:8px;">
+                                <div class="comp-media-row">
+                                    <label>URL Logo <input id="ac-logo" value="${esc(tv.logoUrl || "")}" placeholder="https://..."></label>
+                                    <label>Archivo logo <input id="ac-logo-file" type="file" accept="image/*"></label>
+                                    <button type="button" id="ac-up-logo" class="btn sec sm">Subir logo</button>
+                                </div>
+                                <div class="comp-media-row">
+                                    <label>URL Fondo banner <input id="ac-bg" value="${esc(tv.bannerBgUrl || "")}" placeholder="https://..."></label>
+                                    <label>Archivo fondo <input id="ac-bg-file" type="file" accept="image/*"></label>
+                                    <button type="button" id="ac-up-bg" class="btn sec sm">Subir fondo</button>
+                                </div>
+                                <div class="comp-media-row">
+                                    <label>URL Música (.mp3) <input id="ac-audio" value="${esc(tv.audioUrl || "")}" placeholder="https://..."></label>
+                                    <label>Archivo audio <input id="ac-audio-file" type="file" accept="audio/*"></label>
+                                    <button type="button" id="ac-up-audio" class="btn sec sm">Subir audio</button>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+                </div>
+
+                <div class="comp-form-actions">
                     <button type="submit" class="btn">${editingComp ? "Guardar cambios" : "Crear competición"}</button>
-                    ${editingComp ? '<button type="button" id="ac-cancel" class="btn sec">Cancelar</button>' : ""}
+                    ${editingComp ? '<button type="button" id="ac-cancel" class="btn sec">Cancelar edición</button>' : ""}
                 </div>
             </form>
             <div style="display:grid;gap:10px;">
@@ -2238,6 +2640,7 @@ function renderAdminView() {
                     const avail = state.teams.filter(
                       (t) => !parts.includes(t.id),
                     );
+                    const isConfirmingDel = state.confirmDeleteCompId === c.id;
                     return `<div class="admin-item-card">
                         <div class="admin-item-row">
                             <div>
@@ -2248,8 +2651,24 @@ function renderAdminView() {
                                 <button class="btn sec sm" data-ac-edit="${esc(c.id)}">Editar</button>
                                 <button class="btn sec sm" data-ac-import="${esc(c.id)}">Importar clasificados</button>
                                 <button class="btn sm" data-ac-gen="${esc(c.id)}">Generar Fixture</button>
+                                <button class="btn sec sm" style="color:#dc2626;border-color:rgba(220,38,38,0.28);" data-ac-del="${esc(c.id)}">Eliminar</button>
                             </div>
                         </div>
+                        ${
+                          isConfirmingDel
+                            ? `<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:12px;display:grid;gap:8px;">
+                                <div style="font-size:12px;color:#991b1b;">
+                                    <strong>¿Seguro que quieres eliminar "${esc(c.name)}"?</strong>
+                                    Se borrarán sus partidos, tabla de posiciones y reglas de clasificación vinculadas (los clubes, jugadores y movimientos previos se conservan).
+                                </div>
+                                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                                    <input type="text" data-ac-del-input="${esc(c.id)}" placeholder="Escribe exactamente: ${esc(c.name)}" style="flex:1;min-width:200px;border-color:#fca5a5;">
+                                    <button type="button" class="btn sm" style="background:#dc2626;" data-ac-del-confirm="${esc(c.id)}">Confirmar borrado</button>
+                                    <button type="button" class="btn sec sm" data-ac-del-cancel>Cancelar</button>
+                                </div>
+                            </div>`
+                            : ""
+                        }
                         <div style="display:flex;gap:6px;flex-wrap:wrap;">
                             ${parts.map((tid) => `<span class="pill-badge">${esc(teamsMap.get(tid)?.name || tid)} <button style="border:0;background:none;color:inherit;cursor:pointer;" data-ac-rem="${esc(c.id)}|${esc(tid)}">×</button></span>`).join("")}
                         </div>
@@ -2342,6 +2761,20 @@ function renderAdminView() {
     });
     updatePreview();
 
+    const syncCompFormVisibility = () => {
+      const isOficial = document.getElementById("ac-oficial").checked;
+      document.getElementById("ac-sec-pyramid").hidden = !isOficial;
+      const isCustom = document.getElementById("ac-theme").value === "custom-cup";
+      document.getElementById("ac-custom-settings").hidden = !isCustom;
+    };
+    document
+      .getElementById("ac-oficial")
+      .addEventListener("change", syncCompFormVisibility);
+    document
+      .getElementById("ac-theme")
+      .addEventListener("change", syncCompFormVisibility);
+    syncCompFormVisibility();
+
     document.getElementById("ac-up-logo").onclick = async () => {
       try {
         document.getElementById("ac-logo").value =
@@ -2432,7 +2865,50 @@ function renderAdminView() {
     document.querySelectorAll("[data-ac-edit]").forEach((b) => {
       b.onclick = () => {
         state.editingCompId = b.dataset.acEdit;
+        state.confirmDeleteCompId = null;
         renderAdminView();
+      };
+    });
+    document.querySelectorAll("[data-ac-del]").forEach((b) => {
+      b.onclick = () => {
+        const cid = b.dataset.acDel;
+        state.confirmDeleteCompId =
+          state.confirmDeleteCompId === cid ? null : cid;
+        renderAdminView();
+      };
+    });
+    document.querySelectorAll("[data-ac-del-cancel]").forEach((b) => {
+      b.onclick = () => {
+        state.confirmDeleteCompId = null;
+        renderAdminView();
+      };
+    });
+    document.querySelectorAll("[data-ac-del-confirm]").forEach((b) => {
+      b.onclick = async () => {
+        try {
+          const cid = b.dataset.acDelConfirm;
+          const comp = compMap.get(cid);
+          const expected = String(comp?.name || "").trim();
+          const typed = String(
+            document.querySelector(`[data-ac-del-input="${CSS.escape(cid)}"]`)
+              ?.value || "",
+          ).trim();
+          if (!expected || typed.toLowerCase() !== expected.toLowerCase()) {
+            throw new Error(
+              `Para confirmar, escribe exactamente "${expected}".`,
+            );
+          }
+          const res = await deleteCompetitionCascade(cid);
+          state.confirmDeleteCompId = null;
+          if (state.editingCompId === cid) state.editingCompId = null;
+          if (state.activeCompId === cid) state.activeCompId = "";
+          showFeedback(
+            `Competición "${res.name}" eliminada (${res.deletedMatches} partidos y ${res.deletedRules} reglas borrados).`,
+          );
+          renderAdminView();
+        } catch (err) {
+          showFeedback(err.message, true);
+        }
       };
     });
     document.querySelectorAll("[data-ac-add]").forEach((b) => {
@@ -2511,29 +2987,66 @@ function renderAdminView() {
       .join("");
     document.getElementById("atab-rules").innerHTML = `
             <h3>Reglas de Clasificación</h3>
-            <p class="field-help" style="margin:4px 0 12px;">Define qué puestos clasifican a otra competición. El panel bloquea solapamientos o exceso de cupos.</p>
-            <form id="adm-qr-form" class="form-grid-2" style="margin-bottom:16px;">
-                <label>Origen <select id="aqr-src">${opts}</select></label>
-                <label>Destino <select id="aqr-dst">${opts}</select></label>
-                <label>Puesto desde <input id="aqr-from" type="number" min="1" value="1"></label>
-                <label>Puesto hasta <input id="aqr-to" type="number" min="1" value="4"></label>
-                <label>Color zona <input id="aqr-col" type="color" value="#2878ff"></label>
-                <label>Etiqueta <input id="aqr-lbl" placeholder="Ej. Champions League"></label>
-                <div style="display:flex;align-items:end;"><button type="submit" class="btn">Guardar regla</button></div>
-            </form>
-            <div style="display:grid;gap:8px;">
-                ${state.qRules
-                  .map(
-                    (
-                      r,
-                    ) => `<div class="admin-item-card" style="border-left:4px solid ${esc(r.badgeColor)};">
-                    <div class="admin-item-row">
-                        <span><strong>${esc(compMap.get(r.sourceCompetitionId)?.name || r.sourceCompetitionId)}</strong> (${r.rankFrom}.º–${r.rankTo}.º) → <strong>${esc(compMap.get(r.targetCompetitionId)?.name || r.targetCompetitionId)}</strong></span>
-                        <button class="btn sec sm" data-del-qr="${esc(r.id)}">Eliminar</button>
+            <p class="field-help" style="margin:4px 0 12px;">Define qué puestos de una tabla clasifican a otra competición. El sistema impide solapamientos o superar los cupos del torneo destino.</p>
+            <div class="comp-form-stack">
+                <details class="comp-guide">
+                    <summary><span>¿Cómo funcionan estas reglas? Ver mini-guía rápida</span><span style="font-size:11px;font-weight:700;">Mostrar / ocultar ▾</span></summary>
+                    <ol class="comp-guide-steps">
+                        <li><strong>Origen y Destino:</strong> ejemplo: Origen <em>Primera División</em> → Destino <em>Champions League</em>.</li>
+                        <li><strong>Rango de puestos:</strong> <em>Puesto desde 1</em> y <em>Puesto hasta 4</em> colorea esos puestos en la tabla y permite importar automáticamente a los clasificados en la pestaña de Competiciones.</li>
+                        <li><strong>Etiqueta y color:</strong> aparecen en la leyenda de la clasificación para que todos identifiquen cada zona.</li>
+                    </ol>
+                </details>
+
+                <div class="comp-form-section">
+                    <div class="comp-form-section-head">
+                        <div>
+                            <div class="comp-form-step">Paso 1</div>
+                            <h4>Crear regla de clasificación</h4>
+                        </div>
+                        <span class="field-help">Conecta puestos finales con otro torneo</span>
                     </div>
-                </div>`,
-                  )
-                  .join("")}
+                    <form id="adm-qr-form" class="comp-form-stack" style="margin-bottom:0;">
+                        <div class="form-grid-2">
+                            <label>Competición origen <select id="aqr-src">${opts}</select></label>
+                            <label>Competición destino <select id="aqr-dst">${opts}</select></label>
+                            <label>Puesto desde <input id="aqr-from" type="number" min="1" value="1"><span class="field-help">Primer puesto que clasifica (ej. 1).</span></label>
+                            <label>Puesto hasta <input id="aqr-to" type="number" min="1" value="4"><span class="field-help">Último puesto incluido (ej. 4).</span></label>
+                            <label>Etiqueta de zona <input id="aqr-lbl" placeholder="Ej. Champions League"></label>
+                            <label>Color de zona <input id="aqr-col" type="color" value="#2878ff"></label>
+                        </div>
+                        <div class="comp-form-actions">
+                            <button type="submit" class="btn">Guardar regla</button>
+                        </div>
+                    </form>
+                </div>
+
+                <div class="comp-form-section">
+                    <div class="comp-form-section-head">
+                        <div>
+                            <div class="comp-form-step">Activas</div>
+                            <h4>Reglas configuradas (${state.qRules.length})</h4>
+                        </div>
+                        <span class="field-help">Se aplican a la temporada seleccionada</span>
+                    </div>
+                    <div style="display:grid;gap:8px;">
+                        ${
+                          state.qRules
+                            .map(
+                              (
+                                r,
+                              ) => `<div class="admin-item-card" style="border-left:4px solid ${esc(r.badgeColor)};">
+                            <div class="admin-item-row">
+                                <span><strong>${esc(compMap.get(r.sourceCompetitionId)?.name || r.sourceCompetitionId)}</strong> (${r.rankFrom}.º–${r.rankTo}.º) → <strong>${esc(compMap.get(r.targetCompetitionId)?.name || r.targetCompetitionId)}</strong>${r.label ? ` <span class="pill-badge">${esc(r.label)}</span>` : ""}</span>
+                                <button class="btn sec sm" data-del-qr="${esc(r.id)}">Eliminar</button>
+                            </div>
+                        </div>`,
+                            )
+                            .join("") ||
+                          '<p class="field-help">No hay reglas de clasificación en esta temporada.</p>'
+                        }
+                    </div>
+                </div>
             </div>`;
     document.getElementById("adm-qr-form").onsubmit = async (e) => {
       e.preventDefault();
@@ -2571,31 +3084,93 @@ function renderAdminView() {
     const opts = state.teams
       .map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`)
       .join("");
+    const friendlyPrize = Math.max(
+      0,
+      Math.round(Number(state.ligaConfig?.partidos?.premioAmistoso) || 0),
+    );
     document.getElementById("atab-amistosos").innerHTML = `
             <h3>Gestión de Amistosos (Solo Admin / Bot)</h3>
-            <p class="field-help" style="margin:4px 0 12px;">Programa cruces manuales o sortea encuentros aleatorios. No suman puntos ni premios.</p>
-            <form id="adm-amis-form" class="form-grid-2" style="margin-bottom:14px;">
-                <label>Local <select id="adm-ah">${opts}</select></label>
-                <label>Visitante <select id="adm-aa">${opts}</select></label>
-                <div style="display:flex;align-items:end;gap:8px;flex-wrap:wrap;">
-                    <button type="submit" class="btn">Programar Amistoso</button>
-                    <button type="button" id="adm-amis-draw" class="btn sec">Sortear 2 partidos</button>
-                </div>
-            </form>
-            <div style="display:grid;gap:8px;">
-                ${
-                  state.amistosos
-                    .map(
-                      (a) => `<div class="admin-item-card">
-                    <div class="admin-item-row">
-                        <span><strong>${esc(teamsMap.get(a.homeTeamId)?.name || a.homeTeamId)}</strong> vs <strong>${esc(teamsMap.get(a.awayTeamId)?.name || a.awayTeamId)}</strong> · <span class="pill-badge">${esc(a.status)}</span></span>
-                        <button class="btn sec sm" data-adm-adel="${esc(a.id)}">Eliminar</button>
+            <p class="field-help" style="margin:4px 0 12px;">Programa cruces manuales, sortea encuentros o liquida premios pendientes. Premio actual por jugar: <strong>${eur(friendlyPrize)}</strong> por club.</p>
+            <div class="comp-form-stack">
+                <details class="comp-guide">
+                    <summary><span>¿Cómo funcionan los amistosos y sus premios? Ver mini-guía rápida</span><span style="font-size:11px;font-weight:700;">Mostrar / ocultar ▾</span></summary>
+                    <ol class="comp-guide-steps">
+                        <li><strong>Solo marcador:</strong> los amistosos no suman puntos en las tablas ni alteran estadísticas o GRL de jugadores.</li>
+                        <li><strong>Visibilidad pública:</strong> en la pestaña <em>Amistosos</em> solo se muestran los encuentros aceptados o jugados (los rechazados/cancelados se ocultan).</li>
+                        <li><strong>Premio económico:</strong> se configura en <em>Configuración → Bloque 4</em>. Si un amistoso se cerró sin pagar (ej. registrado por Staff), usa <em>Liquidar premios pendientes</em> abajo.</li>
+                    </ol>
+                </details>
+
+                <div class="comp-form-section">
+                    <div class="comp-form-section-head">
+                        <div>
+                            <div class="comp-form-step">Paso 1</div>
+                            <h4>Programar cruce manual</h4>
+                        </div>
+                        <span class="field-help">Crea un partido amistoso entre dos clubes</span>
                     </div>
-                </div>`,
-                    )
-                    .join("") ||
-                  '<p class="field-help">Sin amistosos programados.</p>'
-                }
+                    <form id="adm-amis-form" class="comp-form-stack" style="margin-bottom:0;">
+                        <div class="form-grid-2">
+                            <label>Local <select id="adm-ah">${opts}</select></label>
+                            <label>Visitante <select id="adm-aa">${opts}</select></label>
+                        </div>
+                        <div class="comp-form-actions">
+                            <button type="submit" class="btn">Programar Amistoso</button>
+                        </div>
+                    </form>
+                </div>
+
+                <div class="comp-form-section">
+                    <div class="comp-form-section-head">
+                        <div>
+                            <div class="comp-form-step">Acciones rápidas</div>
+                            <h4>Sorteo y pago de premios</h4>
+                        </div>
+                        <span class="field-help">Premio configurado: ${eur(friendlyPrize)} / club</span>
+                    </div>
+                    <div class="econ-action-grid">
+                        <div class="econ-action-card">
+                            <div>
+                                <strong>Sortear 2 partidos</strong>
+                                <p>Elige 4 clubes al azar y crea 2 amistosos automáticamente. Requiere al menos 4 clubes registrados.</p>
+                            </div>
+                            <button type="button" id="adm-amis-draw" class="btn sec">Sortear 2 partidos</button>
+                        </div>
+                        <div class="econ-action-card">
+                            <div>
+                                <strong>Liquidar premios pendientes</strong>
+                                <p>Revisa los amistosos ya jugados (<code>PLAYED</code>) cuyo premio aún no se abonó y entrega el monto actual a ambos clubes.</p>
+                                <span class="econ-action-note">Seguro: no paga dos veces el mismo amistoso.</span>
+                            </div>
+                            <button type="button" id="adm-amis-sync" class="btn sec">Liquidar premios pendientes</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="comp-form-section">
+                    <div class="comp-form-section-head">
+                        <div>
+                            <div class="comp-form-step">Historial</div>
+                            <h4>Amistosos registrados (${state.amistosos.length})</h4>
+                        </div>
+                        <span class="field-help">Estado y situación del premio económico</span>
+                    </div>
+                    <div style="display:grid;gap:8px;">
+                        ${
+                          state.amistosos
+                            .map(
+                              (a) => `<div class="admin-item-card">
+                            <div class="admin-item-row">
+                                <span><strong>${esc(teamsMap.get(a.homeTeamId)?.name || a.homeTeamId)}</strong> vs <strong>${esc(teamsMap.get(a.awayTeamId)?.name || a.awayTeamId)}</strong> · <span class="pill-badge">${esc(a.status)}</span>${a.status === "PLAYED" ? ` · <span class="field-help">${a.premioPagado ? `Premio pagado (${eur(a.premioMonto)})` : `Premio pendiente (${eur(friendlyPrize)})`}</span>` : ""}</span>
+                                <button class="btn sec sm" data-adm-adel="${esc(a.id)}">Eliminar</button>
+                            </div>
+                        </div>`,
+                            )
+                            .join("") ||
+                          '<p class="field-help">Sin amistosos programados.</p>'
+                        }
+                    </div>
+                </div>
             </div>`;
     document.getElementById("adm-amis-form").onsubmit = async (e) => {
       e.preventDefault();
@@ -2629,6 +3204,16 @@ function renderAdminView() {
         showFeedback(err.message, true);
       }
     };
+    document.getElementById("adm-amis-sync").onclick = async () => {
+      try {
+        const count = await reconcileAmistosoPrizes({
+          ligaConfig: state.ligaConfig,
+        });
+        showFeedback(`Premios de amistosos sincronizados (${count} partidos).`);
+      } catch (err) {
+        showFeedback(err.message, true);
+      }
+    };
     document.querySelectorAll("[data-adm-adel]").forEach((b) => {
       b.onclick = async () => {
         try {
@@ -2645,30 +3230,77 @@ function renderAdminView() {
   if (state.adminTab === "economy") {
     document.getElementById("atab-economy").innerHTML = `
             <h3>Liquidación de Premios y Movimientos</h3>
-            <p class="field-help" style="margin:4px 0 12px;">Sincroniza premios de partidos registrados por Staff o liquida puestos/rondas al finalizar un torneo.</p>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">
-                <select id="aec-comp" style="flex:1;min-width:220px;">${state.competitions.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("")}</select>
-                <button id="aec-sync" class="btn sec">Sincronizar premios partidos</button>
-                <button id="aec-pay" class="btn">Liquidar premios finales</button>
-            </div>
-            <form id="aec-adj" class="form-grid-2" style="margin-bottom:16px;">
-                <label>Club <select id="aec-team">${state.teams.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("")}</select></label>
-                <label>Monto € <input id="aec-monto" type="number" placeholder="Ej. -5000000 o 10000000" required></label>
-                <label>Motivo <input id="aec-ref" required placeholder="Ej. Sanción administrativa"></label>
-                <div style="display:flex;align-items:end;"><button type="submit" class="btn">Aplicar ajuste</button></div>
-            </form>
-            <div style="display:grid;gap:8px;">
-                ${state.movimientos
-                  .slice(0, 25)
-                  .map(
-                    (m) => `<div class="admin-item-card">
-                    <div class="admin-item-row">
-                        <span><strong>${esc(teamsMap.get(m.teamId)?.name || m.teamId)}</strong> · ${esc(m.referencia)} <span class="pill-badge">${esc(m.tipo)}</span></span>
-                        <strong class="${m.monto < 0 ? "debt-text" : "ok-text"}">${m.monto >= 0 ? "+" : ""}${eur(m.monto)}</strong>
+            <p class="field-help" style="margin:4px 0 12px;">Elige una competición para revisar pagos pendientes de partidos o repartir los premios finales, o aplica un ajuste manual al presupuesto de un club.</p>
+            <div class="comp-form-stack">
+                <div class="comp-form-section">
+                    <div class="comp-form-section-head">
+                        <div>
+                            <div class="comp-form-step">Paso 1</div>
+                            <h4>Premios automáticos de la competición</h4>
+                        </div>
+                        <span class="field-help">Selecciona primero el torneo o liga</span>
                     </div>
-                </div>`,
-                  )
-                  .join("")}
+                    <label>Competición
+                        <select id="aec-comp" style="width:100%;">${state.competitions.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("")}</select>
+                    </label>
+                    <div class="econ-action-grid">
+                        <div class="econ-action-card">
+                            <div>
+                                <strong>Sincronizar premios partidos</strong>
+                                <p>Revisa todos los partidos ya jugados de la competición elegida y paga a los clubes los premios por <strong>victoria o empate</strong> que hayan quedado pendientes (por ejemplo, partidos registrados por Staff o antes de configurar el premio).</p>
+                                <span class="econ-action-note">Seguro: no paga dos veces el mismo partido.</span>
+                            </div>
+                            <button id="aec-sync" class="btn sec">Sincronizar premios partidos</button>
+                        </div>
+                        <div class="econ-action-card">
+                            <div>
+                                <strong>Liquidar premios finales</strong>
+                                <p>Reparte el premio económico final de la competición según el <strong>puesto en la tabla</strong> (en Ligas, cuando ya se jugaron todos los partidos) o la <strong>ronda alcanzada</strong> (en Copas, cuando ya terminó la Final).</p>
+                                <span class="econ-action-note">Seguro: omite a los clubes que ya cobraron.</span>
+                            </div>
+                            <button id="aec-pay" class="btn">Liquidar premios finales</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="comp-form-section">
+                    <div class="comp-form-section-head">
+                        <div>
+                            <div class="comp-form-step">Paso 2 · Opcional</div>
+                            <h4>Ajuste manual de presupuesto</h4>
+                        </div>
+                        <span class="field-help">Usa número negativo para descontar o sancionar</span>
+                    </div>
+                    <form id="aec-adj" class="form-grid-2">
+                        <label>Club <select id="aec-team">${state.teams.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("")}</select></label>
+                        <label>Monto € <input id="aec-monto" type="number" placeholder="Ej. -5000000 o 10000000" required></label>
+                        <label>Motivo <input id="aec-ref" required placeholder="Ej. Sanción administrativa o bono especial"></label>
+                        <div style="display:flex;align-items:end;"><button type="submit" class="btn">Aplicar ajuste</button></div>
+                    </form>
+                </div>
+
+                <div class="comp-form-section">
+                    <div class="comp-form-section-head">
+                        <div>
+                            <div class="comp-form-step">Historial</div>
+                            <h4>Últimos movimientos económicos</h4>
+                        </div>
+                        <span class="field-help">Mostrando hasta 25 registros recientes</span>
+                    </div>
+                    <div style="display:grid;gap:8px;">
+                        ${state.movimientos
+                          .slice(0, 25)
+                          .map(
+                            (m) => `<div class="admin-item-card">
+                            <div class="admin-item-row">
+                                <span><strong>${esc(teamsMap.get(m.teamId)?.name || m.teamId)}</strong> · ${esc(m.referencia)} <span class="pill-badge">${esc(m.tipo)}</span></span>
+                                <strong class="${m.monto < 0 ? "debt-text" : "ok-text"}">${m.monto >= 0 ? "+" : ""}${eur(m.monto)}</strong>
+                            </div>
+                        </div>`,
+                          )
+                          .join("")}
+                    </div>
+                </div>
             </div>`;
     document.getElementById("aec-sync").onclick = async () => {
       try {
@@ -2712,6 +3344,7 @@ function renderAdminView() {
   if (state.adminTab === "config") {
     const c = state.ligaConfig || DEFAULT_LIGA_CONFIG;
     const ec = c.economia,
+      mp = { ...DEFAULT_MULTIPLICADOR_POSICION, ...(c.multiplicadorPosicion || {}) },
       sp = c.sectoresPuntos,
       pa = c.partidos,
       pr = c.premiosTemporada,
@@ -2719,23 +3352,118 @@ function renderAdminView() {
 
     document.getElementById("atab-config").innerHTML = `
             <h3>Configuración de Constantes (<code>config_liga/general</code>)</h3>
-            <p class="field-help" style="margin:4px 0 16px;">Estos valores rigen los cálculos de la web y del bot de Discord.</p>
-            <form id="adm-cfg-form" style="display:grid;gap:20px;">
-                <div>
-                    <h4 style="margin-bottom:8px;">Economía y Mercado</h4>
+            <p class="field-help" style="margin:4px 0 12px;">Estos valores controlan los cálculos automáticos tanto en la web como en el bot de Discord.</p>
+            <form id="adm-cfg-form" class="comp-form-stack">
+                <details class="comp-guide">
+                    <summary><span>¿Primera vez tocando estos ajustes? Ver mini-guía rápida</span><span style="font-size:11px;font-weight:700;">Mostrar / ocultar ▾</span></summary>
+                    <ol class="comp-guide-steps">
+                        <li><strong>Mercado y valor:</strong> el precio base de cada jugador sale de su rango (Bloque 5), se multiplica por su rendimiento actual y la cláusula se calcula con el <em>Multiplicador cláusula</em>.</li>
+                        <li><strong>Puntaje y GRL:</strong> un puntaje igual al <em>Puntaje de referencia</em> deja el rendimiento quieto. Por encima sube y por debajo baja, sin pasar nunca del <em>Cambio máx. por jornada (%)</em>. El <strong>GRL (0–100)</strong> convierte ese rendimiento a una barra fácil de leer.</li>
+                        <li><strong>Posiciones (8 constantes):</strong> como en el juego unas posiciones suman menos puntos que otras, usa valores <code>&gt; 1</code> para compensar a las que puntúan menos (ej. 1.15) o <code>&lt; 1</code> para frenar a las que puntúan mucho. <code>1.0</code> es neutral.</li>
+                        <li><strong>Al terminar:</strong> pulsa <strong>Guardar configuración</strong> abajo. Si usas el bot de Discord, estos cambios aplicarán automáticamente en sus siguientes cálculos.</li>
+                    </ol>
+                </details>
+
+                <div class="comp-form-section">
+                    <div class="comp-form-section-head">
+                        <div>
+                            <div class="comp-form-step">Bloque 1</div>
+                            <h4>Mercado, cláusulas y rangos</h4>
+                        </div>
+                        <span class="field-help">Cómo se valoran los jugadores y cuánto dura su rango</span>
+                    </div>
                     <div class="form-grid-2">
-                        <label>Multiplicador cláusula <input id="cg-clausula" type="number" step="0.1" min="1" value="${ec.multiplicadorClausula}"></label>
-                        <label>Penalización rango vencido (%) <input id="cg-vencido-pct" type="number" min="0" max="90" value="${ec.penalizacionRangoVencidoPct}"></label>
-                        <label>Días vigencia rango <input id="cg-dias" type="number" min="1" value="${ec.diasVigenciaRango}"></label>
-                        <label>Rendimiento mínimo <input id="cg-rmin" type="number" step="0.05" min="0.1" value="${ec.rendimientoMin}"></label>
-                        <label>Rendimiento máximo <input id="cg-rmax" type="number" step="0.05" min="0.5" value="${ec.rendimientoMax}"></label>
-                        <label>Cambio máx. por jornada (%) <input id="cg-cmax" type="number" min="1" value="${ec.cambioRendimientoMaxJornadaPct}"></label>
-                        <label>Umbral neutro partido <input id="cg-umbral" type="number" step="0.5" min="0" value="${ec.umbralRendimientoNeutro}"></label>
-                        <label>Retención rendimiento nueva temporada (%) <input id="cg-retencion" type="number" min="0" max="100" value="${ec.retencionRendimientoTemporadaPct ?? 50}"></label>
+                        <label>Multiplicador cláusula <input id="cg-clausula" type="number" step="0.1" min="1" value="${ec.multiplicadorClausula}"><span class="field-help">Ej. 1.5 = la cláusula cuesta 50% más que el valor del jugador.</span></label>
+                        <label>Días vigencia rango <input id="cg-dias" type="number" min="1" value="${ec.diasVigenciaRango}"><span class="field-help">Cuántos días dura activo el rango antes de vencer.</span></label>
+                        <label>Penalización rango vencido (%) <input id="cg-vencido-pct" type="number" min="0" max="90" value="${ec.penalizacionRangoVencidoPct}"><span class="field-help">Descuento aplicado al valor si el jugador no renueva su rango.</span></label>
+                        <label>Retención nueva temporada (%) <input id="cg-retencion" type="number" min="0" max="100" value="${ec.retencionRendimientoTemporadaPct ?? 50}"><span class="field-help">Ej. 50% = si cerró en ×1.20, arranca la siguiente en ×1.10.</span></label>
                     </div>
                 </div>
-                <div>
-                    <h4 style="margin-bottom:8px;">Puntos de Rendimiento por Sector</h4>
+
+                <div class="comp-form-section">
+                    <div class="comp-form-section-head">
+                        <div>
+                            <div class="comp-form-step">Bloque 2</div>
+                            <h4>Rendimiento por puntaje y GRL (0–100)</h4>
+                        </div>
+                        <span class="field-help">Regula qué tanto sube o baja el nivel tras cada partido</span>
+                    </div>
+                    <div class="form-grid-2">
+                        <label>Rendimiento mínimo <input id="cg-rmin" type="number" step="0.05" min="0.1" value="${ec.rendimientoMin}"><span class="field-help">Equivale a GRL 0.</span></label>
+                        <label>Rendimiento máximo <input id="cg-rmax" type="number" step="0.05" min="0.5" value="${ec.rendimientoMax}"><span class="field-help">Equivale a GRL 100.</span></label>
+                        <label>Puntaje de referencia (promedio) <input id="cg-pref" type="number" step="1" min="1" value="${ec.puntajeReferencia ?? 550}"><span class="field-help">Puntaje considerado "normal" (cambio 0%).</span></label>
+                        <label>Factor impacto puntaje (%) <input id="cg-imp" type="number" step="0.5" min="0.1" value="${ec.impactoPuntajePct ?? 10}"><span class="field-help">Sensibilidad: mayor número = cambios más bruscos.</span></label>
+                        <label>Cambio máx. por jornada (%) <input id="cg-cmax" type="number" step="0.5" min="0.5" value="${ec.cambioRendimientoMaxJornadaPct ?? 6}"><span class="field-help">Tope máximo que puede subir o bajar en un solo partido.</span></label>
+                    </div>
+                    <div id="cg-formula-preview" class="comp-prize-box"></div>
+                </div>
+
+                <div class="comp-form-section">
+                    <div class="comp-form-section-head">
+                        <div>
+                            <div class="comp-form-step">Bloque 3</div>
+                            <h4>Multiplicador de puntaje por posición</h4>
+                        </div>
+                        <span class="field-help">1.00 = sin ajuste · &gt;1 ayuda · &lt;1 modera</span>
+                    </div>
+                    <div class="cfg-pos-grid">
+                        ${POSICIONES.map(
+                          (pos) =>
+                            `<label>${esc(pos)} · ${esc(formatPosicionLabel(pos))} <input data-cg-pos="${esc(pos)}" type="number" step="0.05" min="0" max="10" value="${mp[pos] ?? 1}"></label>`,
+                        ).join("")}
+                    </div>
+                </div>
+
+                <div class="comp-form-section">
+                    <div class="comp-form-section-head">
+                        <div>
+                            <div class="comp-form-step">Bloque 4</div>
+                            <h4>Partidos y premios de temporada</h4>
+                        </div>
+                        <span class="field-help">Puntuación en tablas, amistosos y galardones</span>
+                    </div>
+                    <div class="cfg-subhead">Tabla, walkover y amistosos</div>
+                    <div class="form-grid-2">
+                        <label>Puntos Victoria <input id="cg-pwin" type="number" value="${pa.puntosVictoria}"></label>
+                        <label>Puntos Empate <input id="cg-pdraw" type="number" value="${pa.puntosEmpate}"></label>
+                        <label>Puntos Derrota <input id="cg-ploss" type="number" value="${pa.puntosDerrota}"></label>
+                        <label>Walkover Goles Favor <input id="cg-wof" type="number" min="1" value="${pa.walkoverGolesFavor}"></label>
+                        <label>Walkover Goles Contra <input id="cg-woc" type="number" min="0" value="${pa.walkoverGolesContra}"></label>
+                        <label>Premio por jugar amistoso (€) <input id="cg-pamis" type="number" min="0" value="${pa.premioAmistoso ?? 0}"><span class="field-help">Monto abonado a cada club al cerrar el marcador de un amistoso aceptado.</span></label>
+                    </div>
+                    <div class="cfg-subhead" style="margin-top:6px;">Premios individuales y mejor equipo</div>
+                    <div class="form-grid-2">
+                        <label>Balón Oro · Gol <input id="cg-bgol" type="number" min="0" value="${pr.balonGol}"></label>
+                        <label>Balón Oro · Asist. <input id="cg-basist" type="number" min="0" value="${pr.balonAsistencia}"></label>
+                        <label>Guante Oro · Atajada <input id="cg-gataj" type="number" min="0" value="${pr.guanteAtajada}"></label>
+                        <label>Mejor Equipo · Victoria <input id="cg-eqw" type="number" value="${pr.equipoVictoria}"></label>
+                        <label>Mejor Equipo · Empate <input id="cg-eqd" type="number" value="${pr.equipoEmpate}"></label>
+                        <label>Mejor Equipo · Derrota <input id="cg-eql" type="number" value="${pr.equipoDerrota}"></label>
+                        <label>Mejor Equipo · Gol <input id="cg-eqg" type="number" value="${pr.equipoGol}"></label>
+                    </div>
+                </div>
+
+                <div class="comp-form-section">
+                    <div class="comp-form-section-head">
+                        <div>
+                            <div class="comp-form-step">Bloque 5</div>
+                            <h4>Valores base por rango (€)</h4>
+                        </div>
+                        <span class="field-help">Precio inicial antes de aplicar rendimiento</span>
+                    </div>
+                    <div class="form-grid-2">
+                        ${Object.entries(br)
+                          .map(
+                            ([k, val]) =>
+                              `<label>${esc(formatRankLabel(k))} <input data-cg-rank="${esc(k)}" type="number" min="0" value="${val}"></label>`,
+                          )
+                          .join("")}
+                    </div>
+                </div>
+
+                <details class="cfg-details">
+                    <summary><span>Avanzado · Puntos de rendimiento por sector (referencia antigua)</span><span style="font-size:11px;font-weight:700;">Mostrar / ocultar ▾</span></summary>
+                    <p class="field-help" style="margin:0 0 10px;">Solo se conserva por compatibilidad con el sistema anterior de goles y asistencias. El cálculo actual usa el puntaje del partido (Bloque 2 y 3).</p>
                     <div class="form-grid-2">
                         <label>Delanteros (DEL, EXT) · Gol <input id="cg-del-g" type="number" step="0.5" min="0" value="${sp.delantero.gol}"></label>
                         <label>Delanteros (DEL, EXT) · Asist. <input id="cg-del-a" type="number" step="0.5" min="0" value="${sp.delantero.asistencia}"></label>
@@ -2747,40 +3475,40 @@ function renderAdminView() {
                         <label>Portero (POR) · Asist. <input id="cg-por-a" type="number" step="0.5" min="0" value="${sp.portero.asistencia}"></label>
                         <label>Portero (POR) · Parada <input id="cg-por-p" type="number" step="0.1" min="0" value="${sp.portero.parada}"></label>
                     </div>
-                </div>
-                <div>
-                    <h4 style="margin-bottom:8px;">Partidos y Premios de Temporada</h4>
-                    <div class="form-grid-2">
-                        <label>Puntos Victoria <input id="cg-pwin" type="number" value="${pa.puntosVictoria}"></label>
-                        <label>Puntos Empate <input id="cg-pdraw" type="number" value="${pa.puntosEmpate}"></label>
-                        <label>Puntos Derrota <input id="cg-ploss" type="number" value="${pa.puntosDerrota}"></label>
-                        <label>Walkover Goles Favor <input id="cg-wof" type="number" min="1" value="${pa.walkoverGolesFavor}"></label>
-                        <label>Walkover Goles Contra <input id="cg-woc" type="number" min="0" value="${pa.walkoverGolesContra}"></label>
-                        <label>Balón Oro · Gol <input id="cg-bgol" type="number" min="0" value="${pr.balonGol}"></label>
-                        <label>Balón Oro · Asist. <input id="cg-basist" type="number" min="0" value="${pr.balonAsistencia}"></label>
-                        <label>Guante Oro · Atajada <input id="cg-gataj" type="number" min="0" value="${pr.guanteAtajada}"></label>
-                        <label>Mejor Equipo · Victoria <input id="cg-eqw" type="number" value="${pr.equipoVictoria}"></label>
-                        <label>Mejor Equipo · Empate <input id="cg-eqd" type="number" value="${pr.equipoEmpate}"></label>
-                        <label>Mejor Equipo · Derrota <input id="cg-eql" type="number" value="${pr.equipoDerrota}"></label>
-                        <label>Mejor Equipo · Gol <input id="cg-eqg" type="number" value="${pr.equipoGol}"></label>
-                    </div>
-                </div>
-                <div>
-                    <h4 style="margin-bottom:8px;">Valores Base por Rango (€)</h4>
-                    <div class="form-grid-2">
-                        ${Object.entries(br)
-                          .map(
-                            ([k, val]) =>
-                              `<label>${esc(formatRankLabel(k))} <input data-cg-rank="${esc(k)}" type="number" min="0" value="${val}"></label>`,
-                          )
-                          .join("")}
-                    </div>
-                </div>
-                <div style="display:flex;gap:10px;flex-wrap:wrap;">
+                </details>
+
+                <div class="comp-form-actions">
                     <button type="submit" class="btn">Guardar configuración</button>
                     <button type="button" id="cg-reset" class="btn sec">Restaurar valores por defecto</button>
                 </div>
             </form>`;
+
+    const updateCfgFormulaPreview = () => {
+      const box = document.getElementById("cg-formula-preview");
+      if (!box) return;
+      const rMin = Number(document.getElementById("cg-rmin").value) || 0.7;
+      const rMax = Number(document.getElementById("cg-rmax").value) || 1.2;
+      const pref = Math.max(1, Number(document.getElementById("cg-pref").value) || 550);
+      const imp = Number(document.getElementById("cg-imp").value) || 10;
+      const cmax = Math.max(0.5, Number(document.getElementById("cg-cmax").value) || 6);
+      const simDelta = (pts) => {
+        const d = Math.max(-cmax, Math.min(cmax, (pts / pref - 1) * imp));
+        return `${d >= 0 ? "+" : ""}${d.toFixed(1)}%`;
+      };
+      const lowPts = Math.round(pref * 0.75);
+      const highPts = Math.round(pref * 1.25);
+      const baseGrl = calculateGRL(1, rMin, rMax);
+      box.innerHTML = `<strong>Vista rápida (con multiplicador 1.00):</strong>
+        Con <strong>${lowPts} pts</strong> cambia <strong>${simDelta(lowPts)}</strong> ·
+        Con <strong>${pref} pts</strong> (referencia) cambia <strong>0.0%</strong> ·
+        Con <strong>${highPts} pts</strong> cambia <strong>${simDelta(highPts)}</strong>.<br>
+        <span class="field-help">Escala GRL: ×${rMin.toFixed(2)} = 0 · ×1.00 (base) = <strong>${baseGrl}</strong> · ×${rMax.toFixed(2)} = 100.</span>`;
+    };
+    ["cg-rmin", "cg-rmax", "cg-pref", "cg-imp", "cg-cmax"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener("input", updateCfgFormulaPreview);
+    });
+    updateCfgFormulaPreview();
 
     document.getElementById("adm-cfg-form").onsubmit = async (e) => {
       e.preventDefault();
@@ -2788,6 +3516,10 @@ function renderAdminView() {
         const nextBase = {};
         document.querySelectorAll("[data-cg-rank]").forEach((inp) => {
           nextBase[inp.dataset.cgRank] = Number(inp.value) || 0;
+        });
+        const nextMultPos = {};
+        document.querySelectorAll("[data-cg-pos]").forEach((inp) => {
+          nextMultPos[inp.dataset.cgPos] = Number(inp.value);
         });
         await saveLigaConfig({
           economia: {
@@ -2803,13 +3535,13 @@ function renderAdminView() {
             cambioRendimientoMaxJornadaPct: Number(
               document.getElementById("cg-cmax").value,
             ),
-            umbralRendimientoNeutro: Number(
-              document.getElementById("cg-umbral").value,
-            ),
+            puntajeReferencia: Number(document.getElementById("cg-pref").value),
+            impactoPuntajePct: Number(document.getElementById("cg-imp").value),
             retencionRendimientoTemporadaPct: Number(
               document.getElementById("cg-retencion").value,
             ),
           },
+          multiplicadorPosicion: nextMultPos,
           sectoresPuntos: {
             delantero: {
               gol: Number(document.getElementById("cg-del-g").value),
@@ -2840,6 +3572,7 @@ function renderAdminView() {
             walkoverGolesContra: Number(
               document.getElementById("cg-woc").value,
             ),
+            premioAmistoso: Number(document.getElementById("cg-pamis").value),
           },
           premiosTemporada: {
             balonGol: Number(document.getElementById("cg-bgol").value),
@@ -2872,26 +3605,65 @@ function renderAdminView() {
   // 7. RESPALDO Y REINICIO
   if (state.adminTab === "backup") {
     document.getElementById("atab-backup").innerHTML = `
-            <h3>Respaldo Manual (.json)</h3>
-            <p class="field-help" style="margin:4px 0 12px;">Descarga una copia completa de todas las colecciones nuevas antes de hacer cambios importantes.</p>
-            <div style="display:grid;gap:12px;margin-bottom:24px;">
-                <label style="display:flex;align-items:center;gap:8px;font-size:13px;">
-                    <input id="bkp-include-legacy" type="checkbox"> Incluir también lectura de datos antiguos (liga/liga_divisiones)
-                </label>
-                <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
-                    <button type="button" id="bkp-download" class="btn">Descargar Backup (.json)</button>
-                    <input id="bkp-file" type="file" accept=".json,application/json" style="max-width:280px;">
-                    <button type="button" id="bkp-restore" class="btn sec">Restaurar desde JSON</button>
+            <h3>Respaldo y Reinicio</h3>
+            <p class="field-help" style="margin:4px 0 12px;">Descarga copias de seguridad antes de hacer cambios importantes o restaura un respaldo anterior.</p>
+            <div class="comp-form-stack">
+                <details class="comp-guide">
+                    <summary><span>¿Cuándo usar cada opción? Ver mini-guía rápida</span><span style="font-size:11px;font-weight:700;">Mostrar / ocultar ▾</span></summary>
+                    <ol class="comp-guide-steps">
+                        <li><strong>Descargar Backup (.json):</strong> recomendable antes de iniciar una nueva temporada, eliminar competiciones o editar constantes masivamente.</li>
+                        <li><strong>Restaurar desde JSON:</strong> carga un archivo descargado previamente para recuperar los registros guardados.</li>
+                        <li><strong>Reinicio de fábrica:</strong> borra únicamente las colecciones nuevas para empezar desde cero. Nunca modifica ni elimina colecciones antiguas (<code>liga</code>, <code>liga_divisiones</code>, etc.).</li>
+                    </ol>
+                </details>
+
+                <div class="comp-form-section">
+                    <div class="comp-form-section-head">
+                        <div>
+                            <div class="comp-form-step">Paso 1</div>
+                            <h4>Respaldo manual (.json)</h4>
+                        </div>
+                        <span class="field-help">Copia completa de las colecciones nuevas</span>
+                    </div>
+                    <label class="comp-check-pill" style="width:fit-content;">
+                        <input id="bkp-include-legacy" type="checkbox"> Incluir también lectura de datos antiguos (liga/liga_divisiones)
+                    </label>
+                    <div class="econ-action-grid">
+                        <div class="econ-action-card">
+                            <div>
+                                <strong>Descargar Backup (.json)</strong>
+                                <p>Genera y descarga en tu equipo una copia de seguridad con todos los clubes, jugadores, partidos, competiciones y movimientos actuales.</p>
+                            </div>
+                            <button type="button" id="bkp-download" class="btn">Descargar Backup (.json)</button>
+                        </div>
+                        <div class="econ-action-card">
+                            <div>
+                                <strong>Restaurar desde JSON</strong>
+                                <p>Selecciona un archivo <code>.json</code> exportado previamente para restaurar sus documentos en la base de datos.</p>
+                                <input id="bkp-file" type="file" accept=".json,application/json" style="margin-top:8px;width:100%;">
+                            </div>
+                            <button type="button" id="bkp-restore" class="btn sec">Restaurar desde JSON</button>
+                        </div>
+                    </div>
                 </div>
-            </div>
-            <div style="border-top:2px solid rgba(220,38,38,.25);padding-top:18px;">
-                <h3 class="debt-text">Reinicio de Fábrica (Solo Colecciones Nuevas)</h3>
-                <p class="field-help" style="margin:4px 0 12px;">Borra todos los datos nuevos para empezar limpio con datos reales. No toca las colecciones antiguas.</p>
-                <div class="form-grid-2" style="margin-bottom:12px;">
-                    <label>Nombre de la temporada inicial limpia <input id="rst-season-name" value="Temporada 1"></label>
-                    <label style="display:flex;align-items:center;gap:8px;align-self:end;"><input id="rst-auto-backup" type="checkbox" checked> Descargar backup automático antes de borrar</label>
+
+                <div class="comp-form-section danger-zone">
+                    <div class="comp-form-section-head">
+                        <div>
+                            <div class="comp-form-step">Zona de peligro</div>
+                            <h4 class="debt-text">Reinicio de Fábrica (Solo Colecciones Nuevas)</h4>
+                        </div>
+                        <span class="field-help">Requiere escribir una frase de confirmación</span>
+                    </div>
+                    <p class="field-help" style="margin:0;">Borra todos los datos nuevos para empezar limpio con datos reales. No toca las colecciones antiguas.</p>
+                    <div class="form-grid-2">
+                        <label>Nombre de la temporada inicial limpia <input id="rst-season-name" value="Temporada 1"></label>
+                        <label class="comp-check-pill" style="align-self:end;"><input id="rst-auto-backup" type="checkbox" checked> Descargar backup automático antes de borrar</label>
+                    </div>
+                    <div class="comp-form-actions">
+                        <button type="button" id="rst-execute" class="btn" style="background:#b91c1c;">Reiniciar de fábrica</button>
+                    </div>
                 </div>
-                <button type="button" id="rst-execute" class="btn" style="background:#b91c1c;">Reiniciar de fábrica</button>
             </div>`;
 
     document.getElementById("bkp-download").onclick = async () => {

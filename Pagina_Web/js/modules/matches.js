@@ -16,6 +16,7 @@ import {
   calculatePlayerEconomics,
   createMovimientoDoc,
   createTeamCompetitionStatsDoc,
+  DEFAULT_MULTIPLICADOR_POSICION,
 } from "../models/schema.js";
 import { DEFAULT_LIGA_CONFIG } from "./configLiga.js";
 import { generateRoundRobinMatches } from "./fixtureGenerator.js";
@@ -312,16 +313,34 @@ function normalizeMatchUpdate({
   const cleanEvents = Array.isArray(events)
     ? events
         .filter((ev) => ev && ev.jugadorId && ev.teamId)
-        .map((ev) => ({
-          jugadorId: String(ev.jugadorId).trim(),
-          teamId: [homeTeamId, awayTeamId].includes(String(ev.teamId))
-            ? String(ev.teamId)
-            : homeTeamId,
-          goles: Math.max(0, parseInt(ev.goles, 10) || 0),
-          asistencias: Math.max(0, parseInt(ev.asistencias, 10) || 0),
-          paradas: Math.max(0, parseInt(ev.paradas, 10) || 0),
-        }))
-        .filter((ev) => ev.goles > 0 || ev.asistencias > 0 || ev.paradas > 0)
+        .map((ev) => {
+          const rawPts = ev.puntaje;
+          const hasPts =
+            rawPts !== null &&
+            rawPts !== undefined &&
+            String(rawPts).trim() !== "";
+          const ptsNum = hasPts ? Number(rawPts) : null;
+          if (hasPts && (!Number.isFinite(ptsNum) || ptsNum < 0)) {
+            throw new Error("El puntaje de una incidencia debe ser >= 0.");
+          }
+          return {
+            jugadorId: String(ev.jugadorId).trim(),
+            teamId: [homeTeamId, awayTeamId].includes(String(ev.teamId))
+              ? String(ev.teamId)
+              : homeTeamId,
+            goles: Math.max(0, parseInt(ev.goles, 10) || 0),
+            asistencias: Math.max(0, parseInt(ev.asistencias, 10) || 0),
+            paradas: Math.max(0, parseInt(ev.paradas, 10) || 0),
+            puntaje: ptsNum === null ? null : Number(ptsNum.toFixed(2)),
+          };
+        })
+        .filter(
+          (ev) =>
+            ev.goles > 0 ||
+            ev.asistencias > 0 ||
+            ev.paradas > 0 ||
+            ev.puntaje !== null,
+        )
     : [];
 
   return {
@@ -762,10 +781,11 @@ export async function recordMatchResult({
 
     const activeCfg = ligaConfig || DEFAULT_LIGA_CONFIG;
     const ecCfg = activeCfg.economia || DEFAULT_LIGA_CONFIG.economia;
-    const spCfg =
-      activeCfg.sectoresPuntos || DEFAULT_LIGA_CONFIG.sectoresPuntos;
-    const umbral = Number(ecCfg.umbralRendimientoNeutro ?? 2);
-    const maxDeltaPct = Number(ecCfg.cambioRendimientoMaxJornadaPct ?? 10);
+    const multPosCfg =
+      activeCfg.multiplicadorPosicion || DEFAULT_MULTIPLICADOR_POSICION;
+    const puntajeRef = Math.max(1, Number(ecCfg.puntajeReferencia ?? 550));
+    const impactoPct = Math.max(0.1, Number(ecCfg.impactoPuntajePct ?? 10));
+    const maxDeltaPct = Number(ecCfg.cambioRendimientoMaxJornadaPct ?? 6);
     const minPerf = Number(ecCfg.rendimientoMin ?? 0.7);
     const maxPerf = Number(ecCfg.rendimientoMax ?? 1.5);
 
@@ -786,7 +806,8 @@ export async function recordMatchResult({
         asistencias: 0,
         paradas: 0,
       };
-      const sector = sectorForPosition(pData.posicion, spCfg);
+      const posKey = String(pData.posicion || "").toUpperCase();
+      const posMult = Number(multPosCfg[posKey] ?? 1);
       let nextPerf = Number(pData.rendimientoBase ?? 1);
 
       for (const m of orderedSeasonMatches) {
@@ -799,28 +820,39 @@ export async function recordMatchResult({
         let mG = 0,
           mA = 0,
           mP = 0;
+        const ptsValues = [];
         seasonTotals.partidos += 1;
         for (const e of evs) {
           mG += Number(e.goles) || 0;
           mA += Number(e.asistencias) || 0;
           mP += Number(e.paradas) || 0;
+          if (
+            e.puntaje !== null &&
+            e.puntaje !== undefined &&
+            Number.isFinite(Number(e.puntaje))
+          ) {
+            ptsValues.push(Number(e.puntaje));
+          }
         }
         seasonTotals.goles += mG;
         seasonTotals.asistencias += mA;
         seasonTotals.paradas += mP;
 
-        const pts =
-          mG * Number(sector.gol || 0) +
-          mA * Number(sector.asistencia || 0) +
-          mP * Number(sector.parada || 0);
-        const deltaPct = Math.max(
-          -maxDeltaPct,
-          Math.min(maxDeltaPct, pts - umbral),
-        );
-        nextPerf = Math.min(
-          maxPerf,
-          Math.max(minPerf, nextPerf + deltaPct / 100),
-        );
+        if (ptsValues.length > 0) {
+          const avgPts =
+            ptsValues.reduce((sum, v) => sum + v, 0) / ptsValues.length;
+          const puntajeAjustado = avgPts * posMult;
+          const ratio = puntajeAjustado / puntajeRef;
+          const deltaBrutoPct = (ratio - 1) * impactoPct;
+          const deltaPct = Math.max(
+            -maxDeltaPct,
+            Math.min(maxDeltaPct, deltaBrutoPct),
+          );
+          nextPerf = Math.min(
+            maxPerf,
+            Math.max(minPerf, nextPerf + deltaPct / 100),
+          );
+        }
       }
 
       const econ = calculatePlayerEconomics({
@@ -847,6 +879,7 @@ export async function recordMatchResult({
           [`statsBySeason.${seasonId}`]: seasonTotals,
           careerStats,
           rendimiento: econ.rendimiento,
+          grl: econ.grl,
           valor: econ.valor,
           clausula: econ.clausula,
         },

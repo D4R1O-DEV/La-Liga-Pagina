@@ -1,4 +1,7 @@
-import { calculatePlayerEconomics } from "../models/schema.js";
+import {
+  calculatePlayerEconomics,
+  POSICION_CUMULOS,
+} from "../models/schema.js";
 
 export const POSITION_LABELS = Object.freeze({
   POR: "Portero",
@@ -98,6 +101,7 @@ export function enrichPlayerForMarket(
     divisionName: division?.name || "Sin división",
     valorCalculado: jugador.valor ?? econ.valor,
     clausulaCalculada: econ.clausula,
+    grlCalculado: econ.grl,
     rangoVencido: econ.rangoVencido,
     stats: {
       partidos: Number(seasonData?.partidos) || 0,
@@ -125,7 +129,16 @@ export function filterMarketPlayers(players, filters = {}) {
   const order = String(filters.order || "value-desc");
 
   const filtered = players.filter((p) => {
-    if (pos && p.posicion !== pos) return false;
+    if (pos) {
+      if (pos.startsWith("GRUPO:")) {
+        const groupKey = pos.slice(6);
+        const allowed = POSICION_CUMULOS[groupKey] || [];
+        if (!allowed.includes(String(p.posicion || "").toUpperCase()))
+          return false;
+      } else if (String(p.posicion || "").toUpperCase() !== pos) {
+        return false;
+      }
+    }
     if (estado && p.estado !== estado) return false;
     if (
       rango &&
@@ -144,6 +157,16 @@ export function filterMarketPlayers(players, filters = {}) {
 
   filtered.sort((a, b) => {
     if (order === "value-asc") return a.valorCalculado - b.valorCalculado;
+    if (order === "grl-desc")
+      return (
+        (b.grlCalculado ?? 0) - (a.grlCalculado ?? 0) ||
+        b.valorCalculado - a.valorCalculado
+      );
+    if (order === "grl-asc")
+      return (
+        (a.grlCalculado ?? 0) - (b.grlCalculado ?? 0) ||
+        a.valorCalculado - b.valorCalculado
+      );
     if (order === "goals-desc")
       return (
         b.stats.goles - a.stats.goles || b.valorCalculado - a.valorCalculado

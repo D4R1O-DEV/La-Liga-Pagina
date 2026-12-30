@@ -1,0 +1,15 @@
+{
+  "name": "la-liga-ilegal-soccer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node -e \"console.log('Static site build complete (Pagina_Web)')\"",
+    "lint": "node -e \"import('node:fs').then(async fs => { const path = await import('node:path'); const { execFileSync } = await import('node:child_process'); function walk(dir){ let out=[]; for (const e of fs.readdirSync(dir,{withFileTypes:true})) { const p=path.join(dir,e.name); if(e.isDirectory()) out.push(...walk(p)); else if(e.name.endsWith('.js')) out.push(p);} return out; } for (const f of ['server.js', ...walk('Pagina_Web/js')]) { execFileSync(process.execPath, ['--check', f], { stdio: 'inherit' }); } })\""
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}

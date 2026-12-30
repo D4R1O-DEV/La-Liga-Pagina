@@ -5,7 +5,11 @@ import {
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import { db } from "../firebase.js";
-import { RANGO_BASE_EUROS } from "../models/schema.js";
+import {
+  DEFAULT_MULTIPLICADOR_POSICION,
+  POSICIONES,
+  RANGO_BASE_EUROS,
+} from "../models/schema.js";
 
 const CONFIG_DOC_REF = () => doc(db, "config_liga", "general");
 
@@ -16,10 +20,14 @@ export const DEFAULT_LIGA_CONFIG = Object.freeze({
     diasVigenciaRango: 30,
     rendimientoMin: 0.7,
     rendimientoMax: 1.5,
-    cambioRendimientoMaxJornadaPct: 10,
+    cambioRendimientoMaxJornadaPct: 6,
+    puntajeReferencia: 550,
+    impactoPuntajePct: 10,
     umbralRendimientoNeutro: 2.0,
+    sensibilidadPuntaje: 50,
     retencionRendimientoTemporadaPct: 50,
   },
+  multiplicadorPosicion: { ...DEFAULT_MULTIPLICADOR_POSICION },
   sectoresPuntos: {
     delantero: { gol: 2.0, asistencia: 1.5, parada: 0 },
     medio: { gol: 2.5, asistencia: 2.0, parada: 0 },
@@ -32,6 +40,7 @@ export const DEFAULT_LIGA_CONFIG = Object.freeze({
     puntosDerrota: 0,
     walkoverGolesFavor: 3,
     walkoverGolesContra: 0,
+    premioAmistoso: 0,
   },
   premiosTemporada: {
     balonGol: 3,
@@ -65,6 +74,10 @@ export const DEFAULT_LIGA_CONFIG = Object.freeze({
 export function mergeLigaConfig(raw = {}) {
   return {
     economia: { ...DEFAULT_LIGA_CONFIG.economia, ...(raw.economia || {}) },
+    multiplicadorPosicion: {
+      ...DEFAULT_LIGA_CONFIG.multiplicadorPosicion,
+      ...(raw.multiplicadorPosicion || {}),
+    },
     sectoresPuntos: {
       delantero: {
         ...DEFAULT_LIGA_CONFIG.sectoresPuntos.delantero,
@@ -134,11 +147,14 @@ export async function saveLigaConfig(input) {
       rendimientoMax: num(e.rendimientoMax, 1.5, 0.5, 5),
       cambioRendimientoMaxJornadaPct: num(
         e.cambioRendimientoMaxJornadaPct,
-        10,
-        1,
+        6,
+        0.5,
         100,
       ),
-      umbralRendimientoNeutro: num(e.umbralRendimientoNeutro, 2, 0, 20),
+      puntajeReferencia: num(e.puntajeReferencia, 550, 1, 100000),
+      impactoPuntajePct: num(e.impactoPuntajePct, 10, 0.1, 100),
+      umbralRendimientoNeutro: num(e.umbralRendimientoNeutro, 2.0, 0, 100000),
+      sensibilidadPuntaje: num(e.sensibilidadPuntaje, 50, 0.1, 100000),
       retencionRendimientoTemporadaPct: num(
         e.retencionRendimientoTemporadaPct,
         50,
@@ -146,6 +162,17 @@ export async function saveLigaConfig(input) {
         100,
       ),
     },
+    multiplicadorPosicion: Object.fromEntries(
+      POSICIONES.map((pos) => [
+        pos,
+        num(
+          merged.multiplicadorPosicion?.[pos],
+          DEFAULT_MULTIPLICADOR_POSICION[pos] ?? 1,
+          0,
+          10,
+        ),
+      ]),
+    ),
     sectoresPuntos: {
       delantero: {
         gol: num(merged.sectoresPuntos.delantero.gol, 2, 0, 50),
@@ -177,6 +204,10 @@ export async function saveLigaConfig(input) {
       ),
       walkoverGolesContra: Math.round(
         num(merged.partidos.walkoverGolesContra, 0, 0, 10),
+      ),
+      premioAmistoso: Math.max(
+        0,
+        Math.round(num(merged.partidos.premioAmistoso, 0, 0, 1000000000)),
       ),
     },
     premiosTemporada: {

@@ -11,6 +11,24 @@ export const POSICIONES = Object.freeze([
   "DEL",
 ]);
 
+export const POSICION_CUMULOS = Object.freeze({
+  PORTERO: ["POR"],
+  DEFENSA: ["DFC", "LAT"],
+  MEDIO: ["MCD", "MC", "MCO"],
+  OFENSIVA: ["EXT", "DEL"],
+});
+
+export const DEFAULT_MULTIPLICADOR_POSICION = Object.freeze({
+  POR: 1.0,
+  DFC: 1.15,
+  LAT: 1.1,
+  MCD: 1.1,
+  MC: 1.0,
+  MCO: 0.95,
+  EXT: 0.95,
+  DEL: 0.9,
+});
+
 export const RANGO_BASE_EUROS = Object.freeze({
   bronce_1: 1_000_000,
   bronce_2: 1_500_000,
@@ -112,6 +130,16 @@ export function isRankExpired(
   return nowMs - ms > limitMs;
 }
 
+export function calculateGRL(rendimiento, minPerf = 0.7, maxPerf = 1.5) {
+  const min = Number(minPerf);
+  const max = Number(maxPerf);
+  if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return 50;
+  const r = Number(rendimiento);
+  const safeR = Number.isFinite(r) ? r : min;
+  const pct = ((safeR - min) / (max - min)) * 100;
+  return Math.round(Math.min(100, Math.max(0, pct)));
+}
+
 export function calculatePlayerEconomics({
   rango,
   rendimiento = 1,
@@ -140,6 +168,7 @@ export function calculatePlayerEconomics({
     ? Math.min(maxPerf, Math.max(minPerf, Number(perfRaw.toFixed(4))))
     : 1;
 
+  const grl = calculateGRL(perf, minPerf, maxPerf);
   const valor = Math.round(base * perf);
   const expired = isRankExpired(rangoVerificadoEn, Date.now(), validDays);
   const expiredFactor = expired ? 1 - penaltyPct / 100 : 1;
@@ -147,6 +176,7 @@ export function calculatePlayerEconomics({
   return {
     rango: cleanRango,
     rendimiento: perf,
+    grl,
     valor,
     clausula,
     rangoVencido: expired,
@@ -539,17 +569,27 @@ export function createMatchDoc({
     status,
     scheduledDate: scheduledDate ? toTimestamp(scheduledDate) : null,
     events: Array.isArray(events)
-      ? events.map((ev) => ({
-          jugadorId: assertNonEmptyString(ev.jugadorId, "events[].jugadorId"),
-          teamId: assertNonEmptyString(ev.teamId, "events[].teamId"),
-          goles: assertInt(ev.goles ?? 0, "events[].goles", 0),
-          asistencias: assertInt(
-            ev.asistencias ?? 0,
-            "events[].asistencias",
-            0,
-          ),
-          paradas: assertInt(ev.paradas ?? 0, "events[].paradas", 0),
-        }))
+      ? events.map((ev) => {
+          const rawPts = ev.puntaje;
+          const hasPts =
+            rawPts !== null && rawPts !== undefined && String(rawPts).trim() !== "";
+          const ptsNum = hasPts ? Number(rawPts) : null;
+          if (hasPts && (!Number.isFinite(ptsNum) || ptsNum < 0)) {
+            throw new Error('El campo "events[].puntaje" debe ser un número >= 0.');
+          }
+          return {
+            jugadorId: assertNonEmptyString(ev.jugadorId, "events[].jugadorId"),
+            teamId: assertNonEmptyString(ev.teamId, "events[].teamId"),
+            goles: assertInt(ev.goles ?? 0, "events[].goles", 0),
+            asistencias: assertInt(
+              ev.asistencias ?? 0,
+              "events[].asistencias",
+              0,
+            ),
+            paradas: assertInt(ev.paradas ?? 0, "events[].paradas", 0),
+            puntaje: ptsNum === null ? null : Number(ptsNum.toFixed(2)),
+          };
+        })
       : [],
   };
 }
@@ -644,6 +684,7 @@ export function createJugadorDoc({
     rango: econ.rango,
     rangoVerificadoEn: verifiedAt,
     rendimiento: econ.rendimiento,
+    grl: econ.grl,
     valor: econ.valor,
     clausula: econ.clausula,
     teamId: cleanTeamId,
@@ -665,6 +706,7 @@ export function createMovimientoDoc({
   referencia = "",
   competitionId = null,
   matchId = null,
+  amistosoId = null,
   fecha = null,
 }) {
   if (!MOVIMIENTO_TIPOS.includes(tipo)) {
@@ -681,6 +723,7 @@ export function createMovimientoDoc({
     referencia: String(referencia ?? "").trim(),
     competitionId: competitionId ? String(competitionId).trim() : null,
     matchId: matchId ? String(matchId).trim() : null,
+    amistosoId: amistosoId ? String(amistosoId).trim() : null,
     fecha: toTimestamp(fecha),
   };
 }

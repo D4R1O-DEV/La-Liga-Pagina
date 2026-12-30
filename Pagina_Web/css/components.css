@@ -755,6 +755,80 @@
   box-shadow: var(--shadow-hover);
 }
 
+.club-dir-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.club-dir-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.club-dir-rank {
+  font-family: "Outfit", sans-serif;
+  font-size: 15px;
+  font-weight: 900;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  min-width: 24px;
+  flex: 0 0 auto;
+}
+
+.club-dir-card.is-top-club .club-dir-rank {
+  color: var(--laliga-red);
+}
+
+.club-dir-stats-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  border-top: 1px solid var(--border-color);
+  padding-top: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.club-dir-stat {
+  background: var(--bg-subcard);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 6px 8px;
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.club-dir-stat strong {
+  font-family: "Outfit", sans-serif;
+  font-size: 13px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.club-dir-empty-grl {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--bg-subcard);
+  border: 2px dashed var(--border-color);
+  display: grid;
+  place-items: center;
+  line-height: 1;
+  color: var(--text-muted);
+  flex: 0 0 auto;
+  font-family: "Outfit", sans-serif;
+  font-weight: 800;
+  font-size: 14px;
+}
+
 .meta-label {
   font-size: 11px;
   font-weight: 700;
@@ -882,6 +956,29 @@
   gap: 14px;
 }
 
+.match-main-row.amistoso-row {
+  grid-template-columns: minmax(0, 1fr) 188px minmax(0, 1fr);
+}
+
+.match-card.amistoso-card .fixture-crest-bg {
+  width: 28%;
+}
+.match-card.amistoso-card .fixture-crest-bg.home {
+  left: 6%;
+}
+.match-card.amistoso-card .fixture-crest-bg.away {
+  right: 6%;
+}
+.fixture-crest-bg-mono {
+  font-family: "Outfit", sans-serif;
+  font-size: 72px;
+  font-weight: 900;
+  letter-spacing: -0.04em;
+  color: var(--text-main);
+  opacity: 0.45;
+  user-select: none;
+}
+
 .fixture-team-meta {
   background: #f6f7f9;
   border: 1px solid rgba(0, 0, 0, 0.06);
@@ -1005,7 +1102,7 @@
 .inc-row-grid {
   display: grid;
   grid-template-columns:
-    minmax(120px, 1fr) minmax(140px, 1.3fr) repeat(3, 78px)
+    minmax(115px, 1fr) minmax(130px, 1.25fr) repeat(3, 74px) 92px
     34px;
   gap: 8px;
   align-items: center;
@@ -1323,6 +1420,288 @@
   padding: 7px 4px;
 }
 
+/* ---------- GRL VISUAL & PLANTILLA DE CLUB ---------- */
+.grl-tier-elite {
+  --grl-color: #b45309;
+  --grl-bg: #fef3c7;
+  --grl-track: #fde68a;
+}
+.grl-tier-high {
+  --grl-color: #047857;
+  --grl-bg: #ecfdf5;
+  --grl-track: #a7f3d0;
+}
+.grl-tier-mid {
+  --grl-color: #ff4b44;
+  --grl-bg: #fff1f0;
+  --grl-track: #fecaca;
+}
+.grl-tier-low {
+  --grl-color: #991b1b;
+  --grl-bg: #fef2f2;
+  --grl-track: #fca5a5;
+}
+
+.market-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.grl-gauge {
+  position: relative;
+  width: var(--grl-size, 52px);
+  height: var(--grl-size, 52px);
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--grl-bg);
+}
+
+.grl-gauge svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.grl-gauge-track {
+  fill: none;
+  stroke: var(--grl-track);
+  stroke-width: 3.5;
+}
+
+.grl-gauge-arc {
+  fill: none;
+  stroke: var(--grl-color);
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.35s ease;
+}
+
+.grl-gauge-inner {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.grl-gauge-num {
+  font-family: "Outfit", sans-serif;
+  font-weight: 900;
+  font-size: var(--grl-num-size, 17px);
+  color: var(--grl-color);
+  letter-spacing: -0.02em;
+}
+
+.grl-gauge-lbl {
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  margin-top: 1px;
+}
+
+.grl-meter-row {
+  display: grid;
+  gap: 4px;
+}
+
+.grl-meter-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.grl-meter-meta strong {
+  color: var(--grl-color);
+  font-weight: 800;
+}
+
+.grl-meter-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--grl-track);
+  overflow: hidden;
+}
+
+.grl-meter-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--grl-color);
+  transition: width 0.35s ease;
+}
+
+.club-modal-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--bg-subcard);
+  border: 1px solid var(--border-color);
+  border-left: 5px solid var(--club-accent, var(--laliga-red));
+}
+
+.club-modal-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.club-modal-kpi {
+  background: #ffffff;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: grid;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.club-modal-kpi strong {
+  font-family: "Outfit", sans-serif;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.roster-group {
+  display: grid;
+  gap: 8px;
+}
+
+.roster-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border-color);
+  padding-bottom: 4px;
+  margin-top: 6px;
+}
+
+.roster-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.roster-player-card {
+  background: #ffffff;
+  border: 1px solid var(--border-color);
+  border-left: 3px solid var(--grl-color, var(--border-color));
+  border-radius: 12px;
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.03);
+}
+
+.roster-player-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.roster-player-info {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 3px;
+}
+
+.roster-player-name {
+  font-family: "Outfit", sans-serif;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.roster-player-tags {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.roster-pos-tag {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  background: var(--text-main);
+  color: #ffffff;
+}
+
+.roster-rank-tag {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.roster-player-foot {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  align-items: center;
+  border-top: 1px solid var(--border-color);
+  padding-top: 8px;
+}
+
+.roster-mini-stats {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.roster-mini-stats strong {
+  color: var(--text-main);
+  font-weight: 800;
+}
+
+.roster-value-box {
+  text-align: right;
+  line-height: 1.15;
+}
+
+.roster-value-box strong {
+  font-family: "Outfit", sans-serif;
+  font-size: 14px;
+  font-weight: 900;
+  color: var(--laliga-red);
+}
+
+@media (max-width: 680px) {
+  .roster-grid {
+    grid-template-columns: 1fr;
+  }
+  .club-modal-kpis {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
 /* ---------- NOTICIAS REVISTA ---------- */
 .news-magazine-grid {
   display: grid;
@@ -1374,7 +1753,7 @@
 .form-grid-2 label {
   min-width: 0;
 }
-.form-grid-2 label {
+.form-grid-2 label:not(.comp-check-pill) {
   display: grid;
   gap: 5px;
   font-size: 12px;
@@ -1529,10 +1908,10 @@
     grid-template-columns: 1fr;
   }
   .inc-row-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .inc-row-grid > select {
-    grid-column: span 3;
+    grid-column: span 2;
   }
   .comp-banner-card {
     grid-template-columns: 1fr;
@@ -1715,15 +2094,18 @@
 }
 
 @media (max-width: 980px) {
-  .match-main-row {
+  .match-main-row,
+  .match-main-row.amistoso-row {
     grid-template-columns: minmax(0, 1fr) 155px minmax(0, 1fr);
   }
   .fixture-team-meta {
     display: none;
   }
+  .match-card.amistoso-card .fixture-crest-bg.home,
   .fixture-crest-bg.home {
     left: 4%;
   }
+  .match-card.amistoso-card .fixture-crest-bg.away,
   .fixture-crest-bg.away {
     right: 4%;
   }
@@ -1744,7 +2126,252 @@
     min-height: 42px;
     padding: 8px 4px;
   }
-  .match-main-row {
+  .match-main-row,
+  .match-main-row.amistoso-row {
+    grid-template-columns: 1fr;
+  }
+  .match-card.amistoso-card .fixture-crest-bg {
+    width: 38%;
+  }
+}
+
+/* ---------- FORMULARIO GUIADO DE COMPETICIONES ---------- */
+.comp-form-stack {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.comp-guide {
+  background: #fff1f0;
+  border: 1px solid #fecaca;
+  border-radius: 12px;
+  padding: 12px 14px;
+  font-size: 13px;
+}
+
+.comp-guide summary {
+  cursor: pointer;
+  font-weight: 800;
+  color: var(--laliga-red);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.comp-guide summary::-webkit-details-marker {
+  display: none;
+}
+
+.comp-guide-steps {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  color: var(--text-main);
+  line-height: 1.45;
+}
+
+.comp-form-section {
+  background: var(--bg-subcard);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: grid;
+  gap: 12px;
+}
+
+.comp-form-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border-color);
+  padding-bottom: 8px;
+}
+
+.comp-form-step {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--laliga-red);
+}
+
+.comp-form-section-head h4 {
+  margin: 2px 0 0;
+  font-family: "Outfit", sans-serif;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.comp-check-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+  padding-top: 4px;
+}
+
+.comp-check-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  background: #ffffff;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.comp-check-pill input[type="checkbox"] {
+  flex: 0 0 auto;
+  margin: 0;
+}
+
+.comp-prize-box {
+  background: #ffffff;
+  border: 1px dashed var(--border-color);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+}
+
+.comp-media-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.comp-form-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  padding-top: 4px;
+}
+
+@media (max-width: 780px) {
+  .comp-media-row {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- PANELES GUIADOS: ECONOMÍA Y CONFIGURACIÓN ---------- */
+.econ-action-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.econ-action-card {
+  background: #ffffff;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.econ-action-card strong {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.econ-action-card p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.econ-action-note {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #166534;
+}
+
+.cfg-pos-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.cfg-subhead {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin: 4px 0 0;
+}
+
+.cfg-details {
+  background: var(--bg-subcard);
+  border: 1px dashed var(--border-color);
+  border-radius: 12px;
+  padding: 12px 16px;
+}
+
+.cfg-details summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  list-style: none;
+}
+
+.cfg-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.cfg-details[open] summary {
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+@media (max-width: 780px) {
+  .econ-action-grid {
+    grid-template-columns: 1fr;
+  }
+  .cfg-pos-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.comp-form-section.danger-zone {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.comp-form-section.danger-zone .comp-form-section-head {
+  border-bottom-color: #fecaca;
+}
+
+.comp-form-section.danger-zone .comp-form-step {
+  color: #b91c1c;
+}
+
+

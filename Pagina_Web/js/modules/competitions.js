@@ -680,14 +680,18 @@ export async function startNewSeasonWithTransition({
     const j = jDoc.data();
     const base = baseMap[j.rango] ?? RANGO_BASE_EUROS[j.rango] ?? 1_000_000;
     const currentValor = Number(j.valor) || base;
-    const targetValor = Math.round(base + (currentValor - base) * (pct / 100));
-    const nextPerf =
-      base > 0
-        ? Math.min(
-            maxPerf,
-            Math.max(minPerf, Number((targetValor / base).toFixed(4))),
-          )
+    const currentPerf = Number.isFinite(Number(j.rendimiento))
+      ? Number(j.rendimiento)
+      : base > 0
+        ? currentValor / base
         : 1;
+    const nextPerf = Math.min(
+      maxPerf,
+      Math.max(
+        minPerf,
+        Number((1 + (currentPerf - 1) * (pct / 100)).toFixed(4)),
+      ),
+    );
 
     const econ = calculatePlayerEconomics({
       rango: j.rango,
@@ -702,6 +706,7 @@ export async function startNewSeasonWithTransition({
       data: {
         rendimientoBase: econ.rendimiento,
         rendimiento: econ.rendimiento,
+        grl: econ.grl,
         valor: econ.valor,
         clausula: econ.clausula,
         [`statsBySeason.${newSeasonId}`]: {
@@ -728,6 +733,7 @@ export async function startNewSeasonWithTransition({
           tipo: "valor",
           antes: currentValor,
           despues: econ.valor,
+          grlDespues: econ.grl,
           referencia: `Transición a ${cleanName} (${pct}% retención)`,
           fecha: now,
         },
@@ -833,5 +839,97 @@ export async function deleteSeasonCascade(seasonId) {
   return {
     deletedDocs:
       compsSnap.size + matchesSnap.size + statsSnap.size + rulesSnap.size + 1,
+  };
+}
+
+/**
+ * Elimina una competición individual junto con sus partidos, stats de equipos,
+ * reglas de clasificación (origen o destino) y referencias en teams.matchIds.
+ * Conserva intactos los clubes, jugadores y movimientos económicos previos.
+ */
+export async function deleteCompetitionCascade(competitionId) {
+  if (!competitionId) throw new Error("Falta competitionId.");
+
+  const compRef = doc(db, "competitions", competitionId);
+  const compSnap = await getDoc(compRef);
+  if (!compSnap.exists()) throw new Error("La competición no existe.");
+  const compData = compSnap.data();
+
+  const [
+    matchesSnap,
+    statsSnap,
+    srcRulesSnap,
+    tgtRulesSnap,
+    teamsSnap,
+  ] = await Promise.all([
+    getDocs(
+      query(
+        collection(db, "matches"),
+        where("competitionId", "==", competitionId),
+      ),
+    ),
+    getDocs(
+      query(
+        collection(db, "team_competition_stats"),
+        where("competitionId", "==", competitionId),
+      ),
+    ),
+    getDocs(
+      query(
+        collection(db, "qualification_rules"),
+        where("sourceCompetitionId", "==", competitionId),
+      ),
+    ),
+    getDocs(
+      query(
+        collection(db, "qualification_rules"),
+        where("targetCompetitionId", "==", competitionId),
+      ),
+    ),
+    getDocs(collection(db, "teams")),
+  ]);
+
+  const deletedMatchIds = new Set(matchesSnap.docs.map((d) => d.id));
+  const ruleRefsMap = new Map();
+  [...srcRulesSnap.docs, ...tgtRulesSnap.docs].forEach((d) =>
+    ruleRefsMap.set(d.id, d.ref),
+  );
+
+  const ops = [];
+  matchesSnap.docs.forEach((d) => ops.push({ type: "delete", ref: d.ref }));
+  statsSnap.docs.forEach((d) => ops.push({ type: "delete", ref: d.ref }));
+  ruleRefsMap.forEach((ref) => ops.push({ type: "delete", ref }));
+  ops.push({ type: "delete", ref: compRef });
+
+  if (deletedMatchIds.size > 0) {
+    for (const tDoc of teamsSnap.docs) {
+      const mIds = Array.isArray(tDoc.data().matchIds)
+        ? tDoc.data().matchIds
+        : [];
+      const filtered = mIds.filter((id) => !deletedMatchIds.has(id));
+      if (filtered.length !== mIds.length) {
+        ops.push({
+          type: "update",
+          ref: tDoc.ref,
+          data: { matchIds: filtered },
+        });
+      }
+    }
+  }
+
+  for (let i = 0; i < ops.length; i += 400) {
+    const batch = writeBatch(db);
+    for (const op of ops.slice(i, i + 400)) {
+      if (op.type === "delete") batch.delete(op.ref);
+      else batch.update(op.ref, op.data);
+    }
+    await batch.commit();
+  }
+
+  return {
+    name: compData.name || competitionId,
+    deletedMatches: matchesSnap.size,
+    deletedStats: statsSnap.size,
+    deletedRules: ruleRefsMap.size,
   };
 }

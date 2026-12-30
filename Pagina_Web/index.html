@@ -42,9 +42,9 @@
 
 <header class="top-bar">
     <nav class="nav-bar-left" aria-label="Secciones principales">
-        <button class="nav-link-btn active" data-view="inicio">Inicio</button>
         <button class="nav-link-btn" data-view="competiciones">Ligas y Competiciones</button>
         <button class="nav-link-btn" data-view="clubes">Clubes</button>
+        <button class="nav-link-btn" data-view="mercado">Mercado</button>
     </nav>
 
     <div class="brand-center" id="brand-home-btn" role="button" tabindex="0" title="Ir a Inicio">
@@ -52,9 +52,8 @@
         <span class="brand-home-tag">INICIO</span>
     </div>
 
-    <nav class="nav-bar-right" aria-label="Premios, mercado y actualidad">
+    <nav class="nav-bar-right" aria-label="Premios y actualidad">
         <button class="nav-link-btn" data-view="premios">Balón de Oro</button>
-        <button class="nav-link-btn" data-view="mercado">Mercado</button>
         <button class="nav-link-btn" data-view="noticias">Noticias</button>
         <button class="nav-link-btn" data-view="amistosos">Amistosos</button>
         <button class="nav-link-btn" data-view="admin" id="nav-admin-btn" hidden>Panel Admin</button>
@@ -340,14 +339,22 @@
                 <label class="field-help">Posición
                     <select id="mk-pos">
                         <option value="">Todas</option>
-                        <option value="POR">POR · Portero</option>
-                        <option value="DFC">DFC · Defensa Central</option>
-                        <option value="LAT">LAT · Lateral</option>
-                        <option value="MCD">MCD · Mediocentro Defensivo</option>
-                        <option value="MC">MC · Mediocentro</option>
-                        <option value="MCO">MCO · Mediocentro Ofensivo</option>
-                        <option value="EXT">EXT · Extremo</option>
-                        <option value="DEL">DEL · Delantero</option>
+                        <optgroup label="Cúmulos">
+                            <option value="GRUPO:PORTERO">Porteros (POR)</option>
+                            <option value="GRUPO:DEFENSA">Defensivas (DFC, LAT)</option>
+                            <option value="GRUPO:MEDIO">Medias (MCD, MC, MCO)</option>
+                            <option value="GRUPO:OFENSIVA">Ofensivas (EXT, DEL)</option>
+                        </optgroup>
+                        <optgroup label="Posición exacta">
+                            <option value="POR">POR · Portero</option>
+                            <option value="DFC">DFC · Defensa Central</option>
+                            <option value="LAT">LAT · Lateral</option>
+                            <option value="MCD">MCD · Mediocentro Defensivo</option>
+                            <option value="MC">MC · Mediocentro</option>
+                            <option value="MCO">MCO · Mediocentro Ofensivo</option>
+                            <option value="EXT">EXT · Extremo</option>
+                            <option value="DEL">DEL · Delantero</option>
+                        </optgroup>
                     </select>
                 </label>
                 <label class="field-help">Estado
@@ -396,6 +403,7 @@
                 <label class="field-help">Ordenar por
                     <select id="mk-order">
                         <option value="value-desc">Mayor valor</option><option value="value-asc">Menor valor</option>
+                        <option value="grl-desc">Mayor GRL</option><option value="grl-asc">Menor GRL</option>
                         <option value="goals-desc">Más goles</option><option value="name-asc">Nombre A–Z</option>
                     </select>
                 </label>
@@ -446,31 +454,43 @@
 
     <!-- 6. NOTICIAS -->
     <section id="view-noticias" class="view-section" hidden>
-        <div class="card" data-aos="fade-up">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
+        <div class="card has-red-hero" data-aos="fade-up">
+            <div class="section-red-hero">
+                <span class="section-red-hero-kicker">LA LIGA ILEGAL SOCCER / NOTICIAS</span>
                 <h2>Noticias y Avisos</h2>
-                <div style="display:flex;gap:6px;" id="news-filters">
-                    <button type="button" class="btn sm" data-nfilter="todas">Todas</button>
-                    <button type="button" class="btn sec sm" data-nfilter="noticia">Noticias</button>
-                    <button type="button" class="btn sec sm" data-nfilter="aviso">Avisos</button>
+                <p>Comunicados oficiales, novedades y avisos importantes de la liga.</p>
+                <div class="hero-tabs-grid" id="news-filters">
+                    <button type="button" class="hero-tab-card active" data-nfilter="todas">Todas</button>
+                    <button type="button" class="hero-tab-card" data-nfilter="noticia">Noticias</button>
+                    <button type="button" class="hero-tab-card" data-nfilter="aviso">Avisos</button>
                 </div>
             </div>
-            <form id="news-admin-form" class="card" style="background:var(--bg-subcard);" hidden>
-                <h3 style="margin-bottom:10px;">Publicar comunicado</h3>
-                <div class="form-grid-2">
-                    <label>Tipo <select id="n-type"><option value="noticia">Noticia</option><option value="aviso">Aviso</option></select></label>
-                    <label>Título <input id="n-title" required maxlength="120"></label>
-                    <label style="grid-column:1/-1;">Contenido <textarea id="n-body" rows="3" required></textarea></label>
-                    <label>Imagen URL <input id="n-img" placeholder="https://..."></label>
-                    <label>Subir imagen (Cloudinary) <input id="n-file" type="file" accept="image/*"></label>
-                    <label style="display:flex;align-items:center;gap:8px;"><input id="n-pin" type="checkbox"> Destacar arriba</label>
-                </div>
-                <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
-                    <button type="button" id="btn-upload-news-img" class="btn sec">Subir imagen</button>
-                    <button type="submit" class="btn">Publicar</button>
-                </div>
-            </form>
-            <div id="news-feed" class="news-magazine-grid"></div>
+            <div class="card-body-pad">
+                <form id="news-admin-form" class="comp-form-section" style="margin-bottom:18px;" hidden>
+                    <div class="comp-form-section-head">
+                        <div>
+                            <div class="comp-form-step">Publicación · Admin</div>
+                            <h4>Publicar comunicado</h4>
+                        </div>
+                        <span class="field-help">Aparece en el muro principal de noticias</span>
+                    </div>
+                    <div class="form-grid-2">
+                        <label>Tipo <select id="n-type"><option value="noticia">Noticia</option><option value="aviso">Aviso</option></select></label>
+                        <label>Título <input id="n-title" required maxlength="120" placeholder="Ej. Inicio de la Temporada 2"></label>
+                        <label style="grid-column:1/-1;">Contenido <textarea id="n-body" rows="3" required placeholder="Escribe aquí el comunicado..."></textarea></label>
+                    </div>
+                    <div class="comp-media-row">
+                        <label>Imagen URL <input id="n-img" placeholder="https://..."></label>
+                        <label>Subir imagen (Cloudinary) <input id="n-file" type="file" accept="image/*"></label>
+                        <button type="button" id="btn-upload-news-img" class="btn sec sm">Subir imagen</button>
+                    </div>
+                    <div class="comp-form-actions" style="justify-content:space-between;">
+                        <label class="comp-check-pill"><input id="n-pin" type="checkbox"> Destacar arriba</label>
+                        <button type="submit" class="btn">Publicar</button>
+                    </div>
+                </form>
+                <div id="news-feed" class="news-magazine-grid"></div>
+            </div>
         </div>
     </section>
 
