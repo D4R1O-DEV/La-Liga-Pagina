@@ -2106,8 +2106,8 @@ function renderAwardsView() {
     },
     guante: {
       title: "Guante de Oro",
-      sub: "Mejor portero de la temporada",
-      crit: "Suma atajadas oficiales × 10 más bonificaciones por puestos destacados / finales en competiciones oficiales.",
+      sub: "Mejor portero de la temporada (en vivo)",
+      crit: "Para porteros (POR o con atajadas) con actividad en la temporada: suma GRL actual (0–100) + bonus en vivo por puesto en liga (1.º 100%, 2.º 65%, 3.º 40%, 4.º 20%) o ronda en copa (Campeón 100%, Final 65%, Semi 35%, Cuartos 15%) multiplicado por el peso de cada competición donde jugó (desempate por GRL y atajadas).",
     },
     equipo: {
       title: "Mejor Equipo",
@@ -2138,7 +2138,8 @@ function renderAwardsView() {
       `${p.balonScore} pts (GRL ${p.grl}${p.bonus ? ` + ${p.bonus} comp.` : ""} · ${p.goles}G · ${p.asistencias}A)`,
     bota: (p) => `${p.goles} goles`,
     plata: (p) => `${p.asistencias} asistencias`,
-    guante: (p) => `${p.guanteScore} pts (${p.paradas} paradas)`,
+    guante: (p) =>
+      `${p.guanteScore} pts (GRL ${p.grl}${p.bonus ? ` + ${p.bonus} comp.` : ""} · ${p.paradas} paradas)`,
     equipo: (t) =>
       `${t.score} pts (GRL Top ${t.topCount}: ${t.avgGrl}${t.bonus ? ` + ${t.bonus} comp.` : ""})`,
   }[state.awardTab];
@@ -3593,8 +3594,8 @@ function renderAdminView() {
                         <ul style="margin:6px 0 0;padding-left:18px;display:grid;gap:4px;">
                             <li><strong>Tabla y walkover:</strong> define cuántos puntos suma cada resultado en ligas y el marcador automático cuando un club no se presenta.</li>
                             <li><strong>Amistosos:</strong> monto económico que recibe cada club al cerrar el marcador de un amistoso aceptado.</li>
-                            <li><strong>Balón de Oro y Mejor Equipo (en vivo):</strong> se calculan al vuelo con <code>GRL + bonus</code>. Cada competición aporta <code>peso × % puesto × factor</code> — Ligas: 1.º 100%, 2.º 65%, 3.º 40%, 4.º 20% · Copas: Campeón 100%, Final 65%, Semifinal 35%, Cuartos 15%. El peso de cada torneo se ajusta en <em>Admin → Competiciones</em>.</li>
-                            <li><strong>Guante de Oro:</strong> multiplica las atajadas por el valor configurado y añade bonus al portero si su club queda 1.º/Campeón (<code>+50</code>) o 2.º/Finalista (<code>+25</code>).</li>
+                            <li><strong>Balón de Oro, Guante de Oro y Mejor Equipo (en vivo):</strong> se calculan al vuelo con <code>GRL + bonus</code>. Cada competición aporta <code>peso × % puesto × factor</code> — Ligas: 1.º 100%, 2.º 65%, 3.º 40%, 4.º 20% · Copas: Campeón 100%, Final 65%, Semifinal 35%, Cuartos 15%. El peso de cada torneo se ajusta en <em>Admin → Competiciones</em>.</li>
+                            <li><strong>Guante de Oro y Mejor Equipo:</strong> el Guante de Oro aplica la misma fórmula de Balón de Oro filtrando porteros activos (<code>POR</code> o con atajadas, desempate por GRL y atajadas), y Mejor Equipo promedia los <em>Top X jugadores</em> con mayor GRL del club.</li>
                         </ul>
                     </div>
                     <div class="cfg-subhead">Tabla, walkover y amistosos</div>
@@ -3610,7 +3611,6 @@ function renderAdminView() {
                     <div class="form-grid-2">
                         <label>Top X jugadores · Mejor Equipo <input id="cg-topx" type="number" min="1" max="30" value="${pr.topXMejorEquipo ?? 8}"><span class="field-help">Cantidad de jugadores con mayor GRL que se promedian por club.</span></label>
                         <label>Factor peso de competiciones <input id="cg-fpw" type="number" step="0.1" min="0" max="10" value="${pr.factorPesoPremios ?? 1}"><span class="field-help">Multiplica el bonus de cada competición (1 = tal cual el peso).</span></label>
-                        <label>Guante Oro · Atajada <input id="cg-gataj" type="number" min="0" value="${pr.guanteAtajada}"><span class="field-help">Puntos sumados por cada atajada oficial registrada.</span></label>
                     </div>
                 </div>
 
@@ -3639,6 +3639,7 @@ function renderAdminView() {
                     <div class="form-grid-2" style="margin-bottom:10px;">
                         <label>Balón Oro · Gol <input id="cg-bgol" type="number" min="0" value="${pr.balonGol}"></label>
                         <label>Balón Oro · Asist. <input id="cg-basist" type="number" min="0" value="${pr.balonAsistencia}"></label>
+                        <label>Guante Oro · Atajada <input id="cg-gataj" type="number" min="0" value="${pr.guanteAtajada}"></label>
                         <label>Mejor Equipo · Victoria <input id="cg-eqw" type="number" value="${pr.equipoVictoria}"></label>
                         <label>Mejor Equipo · Empate <input id="cg-eqd" type="number" value="${pr.equipoEmpate}"></label>
                         <label>Mejor Equipo · Derrota <input id="cg-eql" type="number" value="${pr.equipoDerrota}"></label>

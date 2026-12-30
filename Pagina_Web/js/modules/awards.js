@@ -34,6 +34,7 @@ function getCompWeight(comp) {
  * Calcula Balón de Oro, Botas, Guante de Oro y Mejor Equipo EN VIVO y en memoria
  * (0 lecturas/escrituras extra en Firestore).
  * - Balón de Oro: GRL del jugador + bonus en vivo por puesto/ronda en las competiciones donde participó.
+ * - Guante de Oro: igual que Balón de Oro, filtrado para porteros activos (POR o con atajadas), desempate por GRL y paradas.
  * - Mejor Equipo: promedio GRL de los mejores X jugadores del club + bonus en vivo por puesto/ronda.
  */
 export function computeSeasonAwards({
@@ -52,7 +53,6 @@ export function computeSeasonAwards({
   const ptsCfg = ligaConfig?.premiosTemporada || {};
   const topX = Math.max(1, Math.round(Number(ptsCfg.topXMejorEquipo ?? 8)));
   const factorPeso = Math.max(0, Number(ptsCfg.factorPesoPremios ?? 1));
-  const wAtajada = Number(ptsCfg.guanteAtajada ?? 10);
   const teamsMap = new Map(teams.map((t) => [t.id, t]));
 
   const resolveGrl = (j) => {
@@ -74,7 +74,6 @@ export function computeSeasonAwards({
   // Bonus EN VIVO por competición según tabla actual (ligas) o ronda alcanzada (copas)
   const playerAwardBonus = new Map();
   const teamAwardBonus = new Map();
-  const keeperBonus = new Map();
 
   for (const comp of competitions) {
     const compMatches = matches.filter((m) => m.competitionId === comp.id);
@@ -102,21 +101,15 @@ export function computeSeasonAwards({
       }
     }
 
-    const grantBonus = (clubId, share, keeperPts = 0) => {
+    const grantBonus = (clubId, share) => {
       if (!clubId || clubId === "TBD" || share <= 0) return;
       const pts = compWeight * share * factorPeso;
-      if (pts > 0) {
-        teamAwardBonus.set(clubId, (teamAwardBonus.get(clubId) || 0) + pts);
-      }
+      if (pts <= 0) return;
+      teamAwardBonus.set(clubId, (teamAwardBonus.get(clubId) || 0) + pts);
       const pSet = playersByClubInComp.get(clubId);
       if (!pSet) return;
       for (const pid of pSet) {
-        if (pts > 0) {
-          playerAwardBonus.set(pid, (playerAwardBonus.get(pid) || 0) + pts);
-        }
-        if (keeperPts > 0) {
-          keeperBonus.set(pid, (keeperBonus.get(pid) || 0) + keeperPts);
-        }
+        playerAwardBonus.set(pid, (playerAwardBonus.get(pid) || 0) + pts);
       }
     };
 
@@ -126,8 +119,7 @@ export function computeSeasonAwards({
         if ((Number(row.playedMatches) || 0) <= 0) return;
         const share = LEAGUE_RANK_SHARES[idx] ?? 0;
         if (share <= 0) return;
-        const kPts = idx === 0 ? 50 : idx === 1 ? 25 : 0;
-        grantBonus(row.teamId, share, kPts);
+        grantBonus(row.teamId, share);
       });
     } else {
       // KNOCKOUT o GROUP_AND_KNOCKOUT: mejor ronda alcanzada hasta el momento
@@ -155,8 +147,7 @@ export function computeSeasonAwards({
       for (const [clubId, stage] of highestByTeam.entries()) {
         const share = STAGE_SHARES[stage] ?? 0;
         if (share <= 0) continue;
-        const kPts = stage === "CAMPEON" ? 50 : stage === "FINAL" ? 25 : 0;
-        grantBonus(clubId, share, kPts);
+        grantBonus(clubId, share);
       }
     }
   }
@@ -172,7 +163,8 @@ export function computeSeasonAwards({
     const partidos = Number(sStats.partidos) || 0;
     const grl = round1(resolveGrl(j));
     const bonus = round1(playerAwardBonus.get(j.discordId) || 0);
-    const kBonus = keeperBonus.get(j.discordId) || 0;
+    const isKeeper =
+      String(j.posicion || "").trim().toUpperCase() === "POR" || paradas > 0;
     const hasActivity =
       activeSeasonPlayers.has(j.discordId) ||
       goles > 0 ||
@@ -180,6 +172,7 @@ export function computeSeasonAwards({
       paradas > 0 ||
       partidos > 0 ||
       bonus > 0;
+    const liveScore = round1(grl + bonus);
     return {
       discordId: j.discordId,
       name: j.apodo || j.robloxUser || j.discordUser,
@@ -190,9 +183,10 @@ export function computeSeasonAwards({
       paradas,
       grl,
       bonus,
+      isKeeper,
       hasActivity,
-      balonScore: round1(grl + bonus),
-      guanteScore: paradas * wAtajada + (paradas > 0 ? kBonus : 0),
+      balonScore: liveScore,
+      guanteScore: liveScore,
     };
   });
 
@@ -215,8 +209,11 @@ export function computeSeasonAwards({
     .slice(0, 10);
 
   const guante = [...baseRows]
-    .filter((p) => p.paradas > 0)
-    .sort((a, b) => b.guanteScore - a.guanteScore || b.paradas - a.paradas)
+    .filter((p) => p.hasActivity && p.isKeeper)
+    .sort(
+      (a, b) =>
+        b.guanteScore - a.guanteScore || b.grl - a.grl || b.paradas - a.paradas,
+    )
     .slice(0, 10);
 
   // Mejor Equipo: promedio GRL del Top X jugadores del club + bonus en vivo por competiciones
