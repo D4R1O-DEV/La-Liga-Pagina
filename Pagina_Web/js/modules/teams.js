@@ -12,7 +12,8 @@ import {
   arrayUnion,
   arrayRemove,
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
-import { db } from "../firebase.js";
+import { auth, db } from "../firebase.js";
+import { getUserRole, isAdminRole } from "../config.js";
 import { createTeamDoc } from "../models/schema.js";
 
 function slugifyId(name) {
@@ -125,6 +126,9 @@ export async function updateTeam(
 }
 
 export async function deleteTeam(teamId) {
+  if (!isAdminRole(getUserRole(auth.currentUser?.uid))) {
+    throw new Error("Solo Admin/Owner puede eliminar clubes.");
+  }
   if (!teamId) throw new Error("Falta teamId.");
   const [divSnap, compSnap] = await Promise.all([
     getDocs(

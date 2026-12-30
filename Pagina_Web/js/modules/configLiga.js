@@ -4,7 +4,8 @@ import {
   setDoc,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
-import { db } from "../firebase.js";
+import { auth, db } from "../firebase.js";
+import { getUserRole, isAdminRole } from "../config.js";
 import {
   DEFAULT_MULTIPLICADOR_POSICION,
   POSICIONES,
@@ -21,7 +22,7 @@ export const DEFAULT_LIGA_CONFIG = Object.freeze({
     rendimientoMin: 0.7,
     rendimientoMax: 1.5,
     cambioRendimientoMaxJornadaPct: 6,
-    puntajeReferencia: 550,
+    puntajeReferencia: 1100,
     impactoPuntajePct: 10,
     umbralRendimientoNeutro: 2.0,
     sensibilidadPuntaje: 50,
@@ -43,6 +44,8 @@ export const DEFAULT_LIGA_CONFIG = Object.freeze({
     premioAmistoso: 0,
   },
   premiosTemporada: {
+    topXMejorEquipo: 8,
+    factorPesoPremios: 1,
     balonGol: 3,
     balonAsistencia: 2,
     guanteAtajada: 10,
@@ -125,6 +128,9 @@ function num(val, fallback, min = -Infinity, max = Infinity) {
 }
 
 export async function saveLigaConfig(input) {
+  if (!isAdminRole(getUserRole(auth.currentUser?.uid))) {
+    throw new Error("Solo Admin/Owner puede modificar la configuración.");
+  }
   const merged = mergeLigaConfig(input);
   const e = merged.economia;
   if (e.rendimientoMin > e.rendimientoMax) {
@@ -151,7 +157,7 @@ export async function saveLigaConfig(input) {
         0.5,
         100,
       ),
-      puntajeReferencia: num(e.puntajeReferencia, 550, 1, 100000),
+      puntajeReferencia: num(e.puntajeReferencia, 1100, 1, 100000),
       impactoPuntajePct: num(e.impactoPuntajePct, 10, 0.1, 100),
       umbralRendimientoNeutro: num(e.umbralRendimientoNeutro, 2.0, 0, 100000),
       sensibilidadPuntaje: num(e.sensibilidadPuntaje, 50, 0.1, 100000),
@@ -211,6 +217,15 @@ export async function saveLigaConfig(input) {
       ),
     },
     premiosTemporada: {
+      topXMejorEquipo: Math.round(
+        num(merged.premiosTemporada.topXMejorEquipo, 8, 1, 30),
+      ),
+      factorPesoPremios: num(
+        merged.premiosTemporada.factorPesoPremios,
+        1,
+        0,
+        10,
+      ),
       balonGol: num(merged.premiosTemporada.balonGol, 3, 0, 50),
       balonAsistencia: num(merged.premiosTemporada.balonAsistencia, 2, 0, 50),
       guanteAtajada: num(merged.premiosTemporada.guanteAtajada, 10, 0, 50),

@@ -783,7 +783,7 @@ export async function recordMatchResult({
     const ecCfg = activeCfg.economia || DEFAULT_LIGA_CONFIG.economia;
     const multPosCfg =
       activeCfg.multiplicadorPosicion || DEFAULT_MULTIPLICADOR_POSICION;
-    const puntajeRef = Math.max(1, Number(ecCfg.puntajeReferencia ?? 550));
+    const puntajeRef = Math.max(1, Number(ecCfg.puntajeReferencia ?? 1100));
     const impactoPct = Math.max(0.1, Number(ecCfg.impactoPuntajePct ?? 10));
     const maxDeltaPct = Number(ecCfg.cambioRendimientoMaxJornadaPct ?? 6);
     const minPerf = Number(ecCfg.rendimientoMin ?? 0.7);

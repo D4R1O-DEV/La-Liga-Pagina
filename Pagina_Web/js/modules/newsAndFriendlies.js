@@ -11,7 +11,7 @@ import {
     where,
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import { auth, db } from "../firebase.js";
-import { getUserRole, isAdminRole } from "../config.js";
+import { getUserRole, isStaffOrAdminRole } from "../config.js";
 import { createMovimientoDoc } from "../models/schema.js";
 
 // ---------- NOTICIAS ----------
@@ -96,7 +96,7 @@ export async function saveAmistosoScore({
 
     const shouldPay =
         payFriendlyPrize === null
-            ? isAdminRole(getUserRole(auth.currentUser?.uid))
+            ? isStaffOrAdminRole(getUserRole(auth.currentUser?.uid))
             : Boolean(payFriendlyPrize);
 
     const prizeAmount = Math.max(
@@ -193,8 +193,8 @@ export async function saveAmistosoScore({
 }
 
 export async function reconcileAmistosoPrizes({ ligaConfig = null } = {}) {
-    if (!isAdminRole(getUserRole(auth.currentUser?.uid))) {
-        throw new Error("Solo Admin/Owner puede liquidar premios de amistosos.");
+    if (!isStaffOrAdminRole(getUserRole(auth.currentUser?.uid))) {
+        throw new Error("Solo Staff/Admin/Owner puede liquidar premios de amistosos.");
     }
     const snap = await getDocs(collection(db, "amistosos"));
     const played = snap.docs.filter((d) => d.data()?.status === "PLAYED");

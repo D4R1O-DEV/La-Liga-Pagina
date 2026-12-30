@@ -12,6 +12,7 @@ import {
   DEFAULT_MULTIPLICADOR_POSICION,
   POSICION_CUMULOS,
   POSICIONES,
+  suggestCompetitionAwardWeight,
 } from "./models/schema.js";
 import {
   uploadAudioToCloudinary,
@@ -214,7 +215,7 @@ document.getElementById("btn-sound-toggle").onclick = () => {
 };
 
 function switchView(viewName, openCompId = null) {
-  if (viewName === "admin" && !state.auth.isAdmin) viewName = "inicio";
+  if (viewName === "admin" && !state.auth.canEditMatches) viewName = "inicio";
   state.view = viewName;
 
   if (viewName === "competiciones") {
@@ -354,10 +355,14 @@ watchAuthState((authState) => {
   staffBtn.innerHTML = `<i data-lucide="users"></i> <span>${authState.isStaff ? "Staff activo" : "Staff"}</span>`;
   staffBtn.classList.toggle("active-role", authState.isStaff);
 
-  document.getElementById("nav-admin-btn").hidden = !authState.isAdmin;
-  document.getElementById("news-admin-form").hidden = !authState.isAdmin;
+  const canManage = authState.canEditMatches;
+  const navAdminBtn = document.getElementById("nav-admin-btn");
+  navAdminBtn.hidden = !canManage;
+  navAdminBtn.textContent = authState.isAdmin ? "Panel Admin" : "Panel Staff";
+  document.getElementById("news-admin-form").hidden = !canManage;
+  syncAdminTabAccess();
 
-  if (state.view === "admin" && !authState.isAdmin) switchView("inicio");
+  if (state.view === "admin" && !canManage) switchView("inicio");
   renderActiveView();
 });
 
@@ -1352,6 +1357,20 @@ function renderCompetitionsView() {
         </div>`;
 }
 
+function getPlayerDisplayParts(j, pid = "") {
+  const apodo = String(j?.apodo || "").trim();
+  const roblox = String(j?.robloxUser || "").trim();
+  const primary = apodo || roblox || String(pid || "—");
+  const showRoblox =
+    roblox && roblox.toLowerCase() !== primary.toLowerCase() ? roblox : "";
+  return { primary, roblox: showRoblox };
+}
+
+function formatPlayerOptionLabel(j, pid = "") {
+  const { primary, roblox } = getPlayerDisplayParts(j, pid);
+  return roblox ? `${primary} (@${roblox})` : primary;
+}
+
 // Cuadro eliminatorio centrado vertical y horizontalmente, con CAMPEÓN bajo la Final (Captura 3)
 function renderKnockoutBoard(comp, compMatches, teamsMap) {
   const jugMap = new Map(state.jugadores.map((j) => [j.discordId, j]));
@@ -1387,7 +1406,7 @@ function renderKnockoutBoard(comp, compMatches, teamsMap) {
       (teamsMap.get(teamId)?.playerIds || [])
         .map((pid) => {
           const j = jugMap.get(pid);
-          return `<option value="${esc(pid)}" ${pid === selId ? "selected" : ""}>${esc(j?.apodo || j?.robloxUser || pid)}</option>`;
+          return `<option value="${esc(pid)}" ${pid === selId ? "selected" : ""}>${esc(formatPlayerOptionLabel(j, pid))}</option>`;
         })
         .join("") || '<option value="">Sin jugadores</option>';
 
@@ -1400,19 +1419,35 @@ function renderKnockoutBoard(comp, compMatches, teamsMap) {
                     <option value="${esc(m.awayTeamId)}" ${ev.teamId === m.awayTeamId ? "selected" : ""}>${esc(aName)}</option>
                 </select>
                 <select class="v-inc-player">${playerOpts(ev.teamId, ev.jugadorId)}</select>
-                <label class="inc-stat-cell">GOL <input class="v-inc-g" type="number" min="0" value="${ev.goles || 0}"></label>
-                <label class="inc-stat-cell">ASI <input class="v-inc-a" type="number" min="0" value="${ev.asistencias || 0}"></label>
-                <label class="inc-stat-cell">PAR <input class="v-inc-s" type="number" min="0" value="${ev.paradas || 0}"></label>
-                <label class="inc-stat-cell">PTS <input class="v-inc-p" type="number" step="0.1" min="0" placeholder="—" value="${ev.puntaje ?? ""}"></label>
-                <button type="button" class="btn sec sm" onclick="this.closest('.v-inc-row').remove()">×</button>
+                <label class="inc-stat-cell"><span class="inc-stat-lbl">GOL</span><input class="v-inc-g" type="number" min="0" value="${ev.goles || 0}"></label>
+                <label class="inc-stat-cell"><span class="inc-stat-lbl">ASI</span><input class="v-inc-a" type="number" min="0" value="${ev.asistencias || 0}"></label>
+                <label class="inc-stat-cell"><span class="inc-stat-lbl">PAR</span><input class="v-inc-s" type="number" min="0" value="${ev.paradas || 0}"></label>
+                <label class="inc-stat-cell"><span class="inc-stat-lbl">PTS</span><input class="v-inc-p" type="number" step="0.1" min="0" placeholder="—" value="${ev.puntaje ?? ""}"></label>
+                <button type="button" class="btn sec sm inc-remove-btn" title="Quitar registro" onclick="this.closest('.v-inc-row').remove()">×</button>
             </div>`,
       )
       .join("");
 
     return `<div class="inc-box" style="color:var(--text-main);">
-            <div data-vinc-rows="${esc(m.id)}" style="display:grid;gap:8px;">${rows}</div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <button type="button" class="btn sec sm" data-vadd-inc="${esc(m.id)}">+ Jugador</button>
+            <div class="inc-box-head">
+                <div>
+                    <div class="inc-box-title">Registro de incidencias</div>
+                    <div class="inc-box-sub">Cada jugador muestra su apodo y usuario de Roblox.</div>
+                </div>
+                <span class="match-summary-count">${(m.events || []).length} reg.</span>
+            </div>
+            <div class="inc-row-head">
+                <span>Club</span>
+                <span>Jugador (Apodo · Roblox)</span>
+                <span>GOL</span>
+                <span>ASI</span>
+                <span>PAR</span>
+                <span>PTS</span>
+                <span></span>
+            </div>
+            <div class="inc-rows-list" data-vinc-rows="${esc(m.id)}">${rows}</div>
+            <div class="inc-box-actions">
+                <button type="button" class="btn sec sm" data-vadd-inc="${esc(m.id)}">+ Agregar jugador</button>
                 <button type="button" class="btn sm" data-vsave-inc="${esc(m.id)}">Guardar incidencias</button>
             </div>
         </div>`;
@@ -1506,7 +1541,7 @@ function renderKnockoutBoard(comp, compMatches, teamsMap) {
                             </div>
                         </div>
                         <button type="button" class="ko-summary-btn" data-toggle-sum="${esc(m.id)}">${sumOpen ? "▴ Ocultar resumen" : "▾ Ver resumen"}</button>
-                        ${sumOpen ? `<div class="ko-summary-panel">${evs.length ? evs.map((ev) => `<div><strong>${esc(jugMap.get(ev.jugadorId)?.apodo || ev.jugadorId)}</strong> (${esc(teamsMap.get(ev.teamId)?.name || "")}): ${ev.goles}G ${ev.asistencias}A ${ev.paradas}P</div>`).join("") : "<span>Sin incidencias registradas</span>"}</div>` : ""}
+                        ${sumOpen ? `<div class="ko-summary-panel">${evs.length ? evs.map((ev) => { const p = getPlayerDisplayParts(jugMap.get(ev.jugadorId), ev.jugadorId); return `<div class="ko-summary-item"><span><strong>${esc(p.primary)}</strong>${p.roblox ? `<span class="ko-summary-roblox">@${esc(p.roblox)}</span>` : ""} <span style="opacity:.75;">· ${esc(teamsMap.get(ev.teamId)?.name || "")}</span></span><span><strong>${ev.goles || 0}G</strong> ${ev.asistencias || 0}A ${ev.paradas || 0}P${ev.puntaje !== null && ev.puntaje !== undefined ? ` · ${ev.puntaje} PTS` : ""}</span></div>`; }).join("") : "<span>Sin incidencias registradas</span>"}</div>` : ""}
                         ${
                           canEdit && ready
                             ? `<div class="ko-admin-actions">
@@ -1586,11 +1621,19 @@ function renderMatchCardHtml(m, teamRankMap = new Map()) {
         ? "status-walkover"
         : "status-pending";
 
+  const statusLabel =
+    m.status === "PLAYED"
+      ? "JUGADO"
+      : m.status === "WALKOVER"
+        ? "WALKOVER"
+        : "PENDIENTE";
+  const incOpen = state.openIncMatchIds.has(m.id);
+
   const playerOpts = (teamId, selId = "") =>
     (teamsMap.get(teamId)?.playerIds || [])
       .map((pid) => {
         const j = jugMap.get(pid);
-        return `<option value="${esc(pid)}" ${pid === selId ? "selected" : ""}>${esc(j?.apodo || j?.robloxUser || pid)}</option>`;
+        return `<option value="${esc(pid)}" ${pid === selId ? "selected" : ""}>${esc(formatPlayerOptionLabel(j, pid))}</option>`;
       })
       .join("") || '<option value="">Sin jugadores</option>';
 
@@ -1603,11 +1646,11 @@ function renderMatchCardHtml(m, teamRankMap = new Map()) {
                 <option value="${esc(m.awayTeamId)}" ${ev.teamId === m.awayTeamId ? "selected" : ""}>${esc(aName)}</option>
             </select>
             <select class="v-inc-player">${playerOpts(ev.teamId, ev.jugadorId)}</select>
-            <label class="inc-stat-cell">GOL <input class="v-inc-g" type="number" min="0" value="${ev.goles || 0}"></label>
-            <label class="inc-stat-cell">ASI <input class="v-inc-a" type="number" min="0" value="${ev.asistencias || 0}"></label>
-            <label class="inc-stat-cell">PAR <input class="v-inc-s" type="number" min="0" value="${ev.paradas || 0}"></label>
-            <label class="inc-stat-cell">PTS <input class="v-inc-p" type="number" step="0.1" min="0" placeholder="—" value="${ev.puntaje ?? ""}"></label>
-            <button type="button" class="btn sec sm" onclick="this.closest('.v-inc-row').remove()">×</button>
+            <label class="inc-stat-cell"><span class="inc-stat-lbl">GOL</span><input class="v-inc-g" type="number" min="0" value="${ev.goles || 0}"></label>
+            <label class="inc-stat-cell"><span class="inc-stat-lbl">ASI</span><input class="v-inc-a" type="number" min="0" value="${ev.asistencias || 0}"></label>
+            <label class="inc-stat-cell"><span class="inc-stat-lbl">PAR</span><input class="v-inc-s" type="number" min="0" value="${ev.paradas || 0}"></label>
+            <label class="inc-stat-cell"><span class="inc-stat-lbl">PTS</span><input class="v-inc-p" type="number" step="0.1" min="0" placeholder="—" value="${ev.puntaje ?? ""}"></label>
+            <button type="button" class="btn sec sm inc-remove-btn" title="Quitar registro" onclick="this.closest('.v-inc-row').remove()">×</button>
         </div>`,
     )
     .join("");
@@ -1616,13 +1659,35 @@ function renderMatchCardHtml(m, teamRankMap = new Map()) {
   const awayEvs = evs.filter((e) => e.teamId === m.awayTeamId);
   const formatEvSide = (list) =>
     list.length
-      ? list
-          .map(
-            (ev) =>
-              `<div><strong>${esc(jugMap.get(ev.jugadorId)?.apodo || ev.jugadorId)}</strong>: ${ev.goles}G ${ev.asistencias}A ${ev.paradas}P${ev.puntaje !== null && ev.puntaje !== undefined ? ` · ${ev.puntaje} PTS` : ""}</div>`,
-          )
-          .join("")
-      : '<span class="field-help">Sin incidencias</span>';
+      ? `<div class="inc-ev-list">${list
+          .map((ev) => {
+            const j = jugMap.get(ev.jugadorId);
+            const p = getPlayerDisplayParts(j, ev.jugadorId);
+            const rawRoblox = String(j?.robloxUser || "").trim();
+            const g = Number(ev.goles) || 0;
+            const a = Number(ev.asistencias) || 0;
+            const s = Number(ev.paradas) || 0;
+            const hasPts = ev.puntaje !== null && ev.puntaje !== undefined && ev.puntaje !== "";
+            return `
+              <div class="inc-ev-card">
+                <div class="inc-ev-player">
+                  <span class="inc-ev-name" title="${esc(p.primary)}">${esc(p.primary)}</span>
+                  ${rawRoblox ? `<span class="inc-ev-roblox">Roblox: @${esc(rawRoblox)}</span>` : ""}
+                </div>
+                <div class="inc-ev-stats">
+                  <span class="inc-stat-pill gol${g === 0 ? " is-zero" : ""}">${g}G</span>
+                  <span class="inc-stat-pill asi${a === 0 ? " is-zero" : ""}">${a}A</span>
+                  <span class="inc-stat-pill par${s === 0 ? " is-zero" : ""}">${s}P</span>
+                  ${hasPts ? `<span class="inc-stat-pill pts">${esc(ev.puntaje)} PTS</span>` : ""}
+                </div>
+              </div>`;
+          })
+          .join("")}</div>`
+      : '<div class="inc-ev-empty">Sin incidencias registradas</div>';
+  const miniTeamBadge = (team, name) =>
+    safeUrl(team?.logoUrl)
+      ? `<img class="match-sum-team-logo" src="${esc(safeUrl(team.logoUrl))}" alt="">`
+      : `<span class="match-sum-team-logo">${esc(name.slice(0, 2).toUpperCase())}</span>`;
 
   return `
         <div class="match-card">
@@ -1650,16 +1715,16 @@ function renderMatchCardHtml(m, teamRankMap = new Map()) {
                 </div>
 
                 <div class="match-center">
-                    <span class="pill-badge ${statusCls}">${esc(m.status)}</span>
-                    <div style="display:flex;align-items:center;gap:6px;">
+                    <span class="pill-badge ${statusCls}">${esc(statusLabel)}</span>
+                    <div class="match-score-box">
                         <input class="score-input" type="number" min="0" data-vhs="${esc(m.id)}" value="${m.homeScore ?? ""}" ${!canEdit ? "disabled" : ""}>
-                        <strong>:</strong>
+                        <span class="match-score-sep">:</span>
                         <input class="score-input" type="number" min="0" data-vas="${esc(m.id)}" value="${m.awayScore ?? ""}" ${!canEdit ? "disabled" : ""}>
                     </div>
-                    <button type="button" class="btn sec sm" data-toggle-sum="${esc(m.id)}">${sumOpen ? "▴ Ocultar resumen" : "▾ Ver resumen"}</button>
+                    <button type="button" class="btn sec sm match-sum-toggle${sumOpen ? " is-open" : ""}" data-toggle-sum="${esc(m.id)}">${sumOpen ? "▴ Ocultar resumen" : `▾ Resumen${evs.length ? ` (${evs.length})` : ""}`}</button>
                     ${
                       canEdit && isTied
-                        ? `<select data-vpen="${esc(m.id)}" style="width:auto;">
+                        ? `<select class="match-pen-select" data-vpen="${esc(m.id)}">
                         <option value="">Ganador penales...</option>
                         <option value="${esc(m.homeTeamId)}" ${m.winnerTeamId === m.homeTeamId ? "selected" : ""}>${esc(hName)}</option>
                         <option value="${esc(m.awayTeamId)}" ${m.winnerTeamId === m.awayTeamId ? "selected" : ""}>${esc(aName)}</option>
@@ -1668,12 +1733,16 @@ function renderMatchCardHtml(m, teamRankMap = new Map()) {
                     }
                     ${
                       canEdit
-                        ? `<div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:center;">
-                        <button class="btn sm" data-vsave="${esc(m.id)}">Guardar</button>
-                        <button class="btn sec sm" data-vwo="${esc(m.id)}|HOME">WO L</button>
-                        <button class="btn sec sm" data-vwo="${esc(m.id)}|AWAY">WO V</button>
-                        <button class="btn sec sm" data-vinc="${esc(m.id)}">Inc. (${evs.length})</button>
-                        <button class="btn sec sm" data-vreset="${esc(m.id)}">Anular</button>
+                        ? `<div class="match-admin-bar">
+                        <div class="match-admin-row primary">
+                            <button class="btn sm" data-vsave="${esc(m.id)}">Guardar</button>
+                            <button class="btn sec sm match-btn-open${incOpen ? " is-open" : ""}" data-vinc="${esc(m.id)}">Inc. (${evs.length})</button>
+                        </div>
+                        <div class="match-admin-row secondary">
+                            <button class="btn sec sm" data-vwo="${esc(m.id)}|HOME" title="Walkover a favor del local">WO L</button>
+                            <button class="btn sec sm" data-vwo="${esc(m.id)}|AWAY" title="Walkover a favor del visitante">WO V</button>
+                            <button class="btn sec sm match-btn-danger" data-vreset="${esc(m.id)}">Anular</button>
+                        </div>
                     </div>`
                         : ""
                     }
@@ -1702,16 +1771,50 @@ function renderMatchCardHtml(m, teamRankMap = new Map()) {
             ${
               sumOpen
                 ? `<div class="match-summary-box">
-                <div><strong>${esc(hName)}</strong>${formatEvSide(homeEvs)}</div>
-                <div><strong>${esc(aName)}</strong>${formatEvSide(awayEvs)}</div>
+                <div class="match-summary-head">
+                    <span class="match-summary-title">Resumen de incidencias</span>
+                    <span class="match-summary-count">${evs.length} ${evs.length === 1 ? "registro" : "registros"}</span>
+                </div>
+                <div class="match-summary-grid">
+                    <div class="match-sum-col">
+                        <div class="match-sum-col-head">
+                            <div class="match-sum-team">${miniTeamBadge(hTeam, hName)}<span>${esc(hName)}</span></div>
+                            <span class="match-summary-count">${homeEvs.length}</span>
+                        </div>
+                        ${formatEvSide(homeEvs)}
+                    </div>
+                    <div class="match-sum-col">
+                        <div class="match-sum-col-head">
+                            <div class="match-sum-team">${miniTeamBadge(aTeam, aName)}<span>${esc(aName)}</span></div>
+                            <span class="match-summary-count">${awayEvs.length}</span>
+                        </div>
+                        ${formatEvSide(awayEvs)}
+                    </div>
+                </div>
             </div>`
                 : ""
             }
             ${
               canEdit
-                ? `<div class="inc-box" ${state.openIncMatchIds.has(m.id) ? "" : "hidden"}>
-                <div data-vinc-rows="${esc(m.id)}" style="display:grid;gap:8px;">${incRows}</div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                ? `<div class="inc-box" ${incOpen ? "" : "hidden"}>
+                <div class="inc-box-head">
+                    <div>
+                        <div class="inc-box-title">Registro de incidencias</div>
+                        <div class="inc-box-sub">El selector muestra el apodo y el usuario de Roblox (<code>@usuario</code>).</div>
+                    </div>
+                    <span class="match-summary-count">${evs.length} ${evs.length === 1 ? "registro" : "registros"}</span>
+                </div>
+                <div class="inc-row-head">
+                    <span>Club</span>
+                    <span>Jugador (Apodo · Roblox)</span>
+                    <span>GOL</span>
+                    <span>ASI</span>
+                    <span>PAR</span>
+                    <span>PTS</span>
+                    <span></span>
+                </div>
+                <div class="inc-rows-list" data-vinc-rows="${esc(m.id)}">${incRows}</div>
+                <div class="inc-box-actions">
                     <button type="button" class="btn sec sm" data-vadd-inc="${esc(m.id)}">+ Agregar jugador</button>
                     <button type="button" class="btn sm" data-vsave-inc="${esc(m.id)}">Guardar resultado e incidencias</button>
                 </div>
@@ -1747,7 +1850,7 @@ function bindViewerMatchEvents(compMatches) {
     (teamsMap.get(teamId)?.playerIds || [])
       .map((pid) => {
         const j = jugMap.get(pid);
-        return `<option value="${esc(pid)}">${esc(j?.apodo || j?.robloxUser || pid)}</option>`;
+        return `<option value="${esc(pid)}">${esc(formatPlayerOptionLabel(j, pid))}</option>`;
       })
       .join("") || '<option value="">Sin jugadores</option>';
 
@@ -1763,11 +1866,11 @@ function bindViewerMatchEvents(compMatches) {
                     <option value="${esc(m.awayTeamId)}">${esc(teamsMap.get(m.awayTeamId)?.name || m.awayTeamId)}</option>
                 </select>
                 <select class="v-inc-player">${fillPlayers(m.homeTeamId)}</select>
-                <label class="inc-stat-cell">GOL <input class="v-inc-g" type="number" min="0" value="0"></label>
-                <label class="inc-stat-cell">ASI <input class="v-inc-a" type="number" min="0" value="0"></label>
-                <label class="inc-stat-cell">PAR <input class="v-inc-s" type="number" min="0" value="0"></label>
-                <label class="inc-stat-cell">PTS <input class="v-inc-p" type="number" step="0.1" min="0" placeholder="—" value=""></label>
-                <button type="button" class="btn sec sm" onclick="this.closest('.v-inc-row').remove()">×</button>
+                <label class="inc-stat-cell"><span class="inc-stat-lbl">GOL</span><input class="v-inc-g" type="number" min="0" value="0"></label>
+                <label class="inc-stat-cell"><span class="inc-stat-lbl">ASI</span><input class="v-inc-a" type="number" min="0" value="0"></label>
+                <label class="inc-stat-cell"><span class="inc-stat-lbl">PAR</span><input class="v-inc-s" type="number" min="0" value="0"></label>
+                <label class="inc-stat-cell"><span class="inc-stat-lbl">PTS</span><input class="v-inc-p" type="number" step="0.1" min="0" placeholder="—" value=""></label>
+                <button type="button" class="btn sec sm inc-remove-btn" title="Quitar registro" onclick="this.closest('.v-inc-row').remove()">×</button>
             `;
       row.querySelector(".v-inc-team").onchange = (e) => {
         row.querySelector(".v-inc-player").innerHTML = fillPlayers(
@@ -1981,11 +2084,15 @@ document.querySelectorAll("#awards-tabs .premios-tab-btn").forEach((btn) => {
 });
 
 function renderAwardsView() {
+  const topXCfg = Math.max(
+    1,
+    Math.round(Number(state.ligaConfig?.premiosTemporada?.topXMejorEquipo ?? 8)),
+  );
   const metaInfo = {
     balon: {
       title: "Balón de Oro",
-      sub: "Mejor jugador de la temporada",
-      crit: "Suma Goles × 3 + Asistencias × 2 en competiciones oficiales, más bonificaciones por títulos y subcampeonatos.",
+      sub: "Mejor jugador de la temporada (en vivo)",
+      crit: "Suma GRL actual (0–100) + bonus en vivo por puesto en liga (1.º 100%, 2.º 65%, 3.º 40%, 4.º 20%) o ronda en copa (Campeón 100%, Final 65%, Semi 35%, Cuartos 15%) multiplicado por el peso de cada competición donde jugó.",
     },
     bota: {
       title: "Bota de Oro",
@@ -2000,12 +2107,12 @@ function renderAwardsView() {
     guante: {
       title: "Guante de Oro",
       sub: "Mejor portero de la temporada",
-      crit: "Suma atajadas oficiales × 10 más bonificaciones por títulos oficiales del club.",
+      crit: "Suma atajadas oficiales × 10 más bonificaciones por puestos destacados / finales en competiciones oficiales.",
     },
     equipo: {
       title: "Mejor Equipo",
-      sub: "Mejor club de la temporada",
-      crit: "Puntuación por rendimiento oficial: Victorias × 35 + Empates × 12 − Derrotas × 10 + Goles × 2 + bonos por títulos.",
+      sub: `Promedio GRL Top ${topXCfg} + bonus en vivo`,
+      crit: `Promedio de GRL de los mejores ${topXCfg} jugadores del club + bonus en vivo según su puesto actual o ronda alcanzada por el peso de cada competición.`,
     },
   }[state.awardTab];
 
@@ -2028,12 +2135,12 @@ function renderAwardsView() {
   const list = awards[state.awardTab] || [];
   const valFn = {
     balon: (p) =>
-      `${p.balonScore} pts (${p.goles}G · ${p.asistencias}A${p.bonus ? ` · +${p.bonus} títulos` : ""})`,
+      `${p.balonScore} pts (GRL ${p.grl}${p.bonus ? ` + ${p.bonus} comp.` : ""} · ${p.goles}G · ${p.asistencias}A)`,
     bota: (p) => `${p.goles} goles`,
     plata: (p) => `${p.asistencias} asistencias`,
     guante: (p) => `${p.guanteScore} pts (${p.paradas} paradas)`,
     equipo: (t) =>
-      `${t.score} pts (${t.pj} PJ · ${t.wins}G-${t.draws}E-${t.losses}P)`,
+      `${t.score} pts (GRL Top ${t.topCount}: ${t.avgGrl}${t.bonus ? ` + ${t.bonus} comp.` : ""})`,
   }[state.awardTab];
 
   const leaderEl = document.getElementById("awards-leader");
@@ -2140,7 +2247,7 @@ function renderNewsView() {
                 <div style="padding:18px;display:flex;flex-direction:column;gap:10px;">
                     <div style="display:flex;justify-content:space-between;align-items:center;">
                         <span class="pill-badge">${n.type === "aviso" ? "AVISO" : "NOTICIA"}${n.pinned ? " · Destacada" : ""}</span>
-                        ${state.auth.isAdmin ? `<button class="btn sec sm" data-del-news="${esc(n.id)}">Eliminar</button>` : ""}
+                        ${state.auth.canEditMatches ? `<button class="btn sec sm" data-del-news="${esc(n.id)}">Eliminar</button>` : ""}
                     </div>
                     <h3>${esc(n.title)}</h3>
                     <p style="white-space:pre-wrap;color:var(--text-muted);font-size:13px;">${esc(n.body)}</p>
@@ -2286,30 +2393,48 @@ function renderAmistososView() {
 }
 
 // ---------- PANEL ADMIN UNIFICADO ----------
+function syncAdminTabAccess() {
+  const adminOnlyTabs = new Set(["config", "backup"]);
+  if (!state.auth.isAdmin && adminOnlyTabs.has(state.adminTab)) {
+    state.adminTab = "clubs";
+  }
+  document.querySelectorAll("#admin-subtabs .tab-btn").forEach((b) => {
+    const tab = b.dataset.atab;
+    const isRestricted = adminOnlyTabs.has(tab);
+    b.hidden = isRestricted && !state.auth.isAdmin;
+    b.classList.toggle("active", tab === state.adminTab);
+  });
+  [
+    "clubs",
+    "competitions",
+    "rules",
+    "amistosos",
+    "economy",
+    "config",
+    "backup",
+  ].forEach((t) => {
+    const panel = document.getElementById(`atab-${t}`);
+    if (panel) panel.hidden = t !== state.adminTab;
+  });
+}
+
 document.querySelectorAll("#admin-subtabs .tab-btn").forEach((btn) => {
   btn.onclick = () => {
-    state.adminTab = btn.dataset.atab;
-    document
-      .querySelectorAll("#admin-subtabs .tab-btn")
-      .forEach((b) => b.classList.toggle("active", b === btn));
-    [
-      "clubs",
-      "competitions",
-      "rules",
-      "amistosos",
-      "economy",
-      "config",
-      "backup",
-    ].forEach((t) => {
-      document.getElementById(`atab-${t}`).hidden = t !== state.adminTab;
-    });
+    const target = btn.dataset.atab;
+    if ((target === "config" || target === "backup") && !state.auth.isAdmin) {
+      return;
+    }
+    state.adminTab = target;
+    syncAdminTabAccess();
     renderAdminView();
     refreshVisualPlugins();
   };
 });
 
 function renderAdminView() {
-  if (!state.auth.isAdmin) return;
+  if (!state.auth.canEditMatches) return;
+  const isAdmin = state.auth.isAdmin;
+  syncAdminTabAccess();
   const teamsMap = new Map(state.teams.map((t) => [t.id, t]));
   const jugMap = new Map(state.jugadores.map((j) => [j.discordId, j]));
   const freePlayers = state.jugadores.filter((j) => !j.teamId);
@@ -2402,7 +2527,7 @@ function renderAdminView() {
                                     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                                         <span class="${Number(t.presupuesto) < 0 ? "debt-text" : "ok-text"}">${eur(t.presupuesto)}</span>
                                         <button class="btn sec sm" data-adm-edit-team="${esc(t.id)}">Editar</button>
-                                        <button class="btn sec sm" data-adm-del-team="${esc(t.id)}">Eliminar</button>
+                                        ${isAdmin ? `<button class="btn sec sm" data-adm-del-team="${esc(t.id)}">Eliminar</button>` : ""}
                                     </div>
                                 </div>
                                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -2467,16 +2592,18 @@ function renderAdminView() {
         renderAdminView();
       };
     });
-    document.querySelectorAll("[data-adm-del-team]").forEach((b) => {
-      b.onclick = async () => {
-        try {
-          await deleteTeam(b.dataset.admDelTeam);
-          showFeedback("Club eliminado.");
-        } catch (e) {
-          showFeedback(e.message, true);
-        }
-      };
-    });
+    if (isAdmin) {
+      document.querySelectorAll("[data-adm-del-team]").forEach((b) => {
+        b.onclick = async () => {
+          try {
+            await deleteTeam(b.dataset.admDelTeam);
+            showFeedback("Club eliminado.");
+          } catch (e) {
+            showFeedback(e.message, true);
+          }
+        };
+      });
+    }
     document.querySelectorAll("[data-adm-add-p]").forEach((b) => {
       b.onclick = async () => {
         try {
@@ -2534,7 +2661,7 @@ function renderAdminView() {
                 </div>
                 <div class="comp-form-actions">
                     <button type="button" id="adm-s-add" class="btn">Iniciar nueva temporada (con transición)</button>
-                    <button type="button" id="adm-s-del" class="btn sec" style="color:#dc2626;border-color:#fca5a5;">Eliminar temporada actual</button>
+                    ${isAdmin ? '<button type="button" id="adm-s-del" class="btn sec" style="color:#dc2626;border-color:#fca5a5;">Eliminar temporada actual</button>' : ""}
                 </div>
             </div>
             ${warnings.length ? `<div class="admin-item-card debt-text" style="margin-bottom:14px;">${warnings.map(esc).join("<br>")}</div>` : ""}
@@ -2602,6 +2729,7 @@ function renderAdminView() {
                             <label>Por Victoria (€) <input id="ac-win" type="number" min="0" value="${pr.victoria ?? 2000000}"></label>
                             <label>Por Empate (€) <input id="ac-draw" type="number" min="0" value="${pr.empate ?? 1000000}"></label>
                         </div>
+                        <label>Peso en Premios (0–10) <input id="ac-peso" type="number" step="0.5" min="0" max="20" value="${editingComp?.pesoPremios ?? suggestCompetitionAwardWeight({ type: editingComp?.type || "LEAGUE", themeSlug: editingComp?.themeSlug || "laliga", esDivisionOficial: Boolean(editingComp?.esDivisionOficial), tier: editingComp?.tier ?? 1 })}"><span class="field-help">Sugerido: Champions 7 · Liga T1 5 · Europa 4 · Liga T2 / Copa 3 · Liga T3 2. Afecta Balón de Oro y Mejor Equipo en vivo.</span></label>
                     </div>
                     <div id="adm-prize-preview" class="comp-prize-box"></div>
                 </div>
@@ -2661,17 +2789,17 @@ function renderAdminView() {
                         <div class="admin-item-row">
                             <div>
                                 <strong>${esc(c.name)}</strong> ${c.esDivisionOficial ? `<span class="pill-badge">División Tier ${c.tier}</span>` : ""}
-                                <div class="field-help">${parts.length}/${c.maxParticipants || "—"} clubes · Ingreso: ${eur(c.premios?.porIngreso)} · Tema: ${esc(c.themeSlug)}</div>
+                                <div class="field-help">${parts.length}/${c.maxParticipants || "—"} clubes · Ingreso: ${eur(c.premios?.porIngreso)} · Peso premios: ${c.pesoPremios ?? suggestCompetitionAwardWeight(c)} · Tema: ${esc(c.themeSlug)}</div>
                             </div>
                             <div style="display:flex;gap:6px;flex-wrap:wrap;">
                                 <button class="btn sec sm" data-ac-edit="${esc(c.id)}">Editar</button>
                                 <button class="btn sec sm" data-ac-import="${esc(c.id)}">Importar clasificados</button>
                                 <button class="btn sm" data-ac-gen="${esc(c.id)}">Generar Fixture</button>
-                                <button class="btn sec sm" style="color:#dc2626;border-color:rgba(220,38,38,0.28);" data-ac-del="${esc(c.id)}">Eliminar</button>
+                                ${isAdmin ? `<button class="btn sec sm" style="color:#dc2626;border-color:rgba(220,38,38,0.28);" data-ac-del="${esc(c.id)}">Eliminar</button>` : ""}
                             </div>
                         </div>
                         ${
-                          isConfirmingDel
+                          isAdmin && isConfirmingDel
                             ? `<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:12px;display:grid;gap:8px;">
                                 <div style="font-size:12px;color:#991b1b;">
                                     <strong>¿Seguro que quieres eliminar "${esc(c.name)}"?</strong>
@@ -2721,25 +2849,28 @@ function renderAdminView() {
       }
     };
 
-    document.getElementById("adm-s-del").onclick = async () => {
-      try {
-        const cur = state.seasons.find((s) => s.id === state.seasonId);
-        if (!cur) throw new Error("No hay temporada seleccionada.");
-        const typed = prompt(
-          `ATENCIÓN: borrará "${cur.name}", sus ligas, copas, partidos y estadísticas de esta temporada.\nEscribe ELIMINAR para confirmar:`,
-        );
-        if (typed !== "ELIMINAR") return;
-        const res = await deleteSeasonCascade(cur.id);
-        state.seasonId = "";
-        state.activeCompId = "";
-        state.compViewOpen = false;
-        showFeedback(
-          `Temporada eliminada (${res.deletedDocs} registros borrados).`,
-        );
-      } catch (e) {
-        showFeedback(e.message, true);
-      }
-    };
+    const admSDelBtn = document.getElementById("adm-s-del");
+    if (admSDelBtn && isAdmin) {
+      admSDelBtn.onclick = async () => {
+        try {
+          const cur = state.seasons.find((s) => s.id === state.seasonId);
+          if (!cur) throw new Error("No hay temporada seleccionada.");
+          const typed = prompt(
+            `ATENCIÓN: borrará "${cur.name}", sus ligas, copas, partidos y estadísticas de esta temporada.\nEscribe ELIMINAR para confirmar:`,
+          );
+          if (typed !== "ELIMINAR") return;
+          const res = await deleteSeasonCascade(cur.id);
+          state.seasonId = "";
+          state.activeCompId = "";
+          state.compViewOpen = false;
+          showFeedback(
+            `Temporada eliminada (${res.deletedDocs} registros borrados).`,
+          );
+        } catch (e) {
+          showFeedback(e.message, true);
+        }
+      };
+    }
 
     const updatePreview = () => {
       try {
@@ -2777,18 +2908,34 @@ function renderAdminView() {
     });
     updatePreview();
 
+    let pesoManuallyEdited = Boolean(editingComp);
+    const acPesoEl = document.getElementById("ac-peso");
+    if (acPesoEl) {
+      acPesoEl.addEventListener("input", () => {
+        pesoManuallyEdited = true;
+      });
+    }
+    const syncSuggestedPeso = () => {
+      if (pesoManuallyEdited || !acPesoEl) return;
+      acPesoEl.value = suggestCompetitionAwardWeight({
+        type: document.getElementById("ac-type").value,
+        themeSlug: document.getElementById("ac-theme").value,
+        esDivisionOficial: document.getElementById("ac-oficial").checked,
+        tier: Number(document.getElementById("ac-tier").value) || 1,
+      });
+    };
+
     const syncCompFormVisibility = () => {
       const isOficial = document.getElementById("ac-oficial").checked;
       document.getElementById("ac-sec-pyramid").hidden = !isOficial;
       const isCustom = document.getElementById("ac-theme").value === "custom-cup";
       document.getElementById("ac-custom-settings").hidden = !isCustom;
+      syncSuggestedPeso();
     };
-    document
-      .getElementById("ac-oficial")
-      .addEventListener("change", syncCompFormVisibility);
-    document
-      .getElementById("ac-theme")
-      .addEventListener("change", syncCompFormVisibility);
+    ["ac-oficial", "ac-theme", "ac-type", "ac-tier"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener("change", syncCompFormVisibility);
+    });
     syncCompFormVisibility();
 
     document.getElementById("ac-up-logo").onclick = async () => {
@@ -2856,6 +3003,7 @@ function renderAdminView() {
             bannerBgUrl: document.getElementById("ac-bg").value,
             audioUrl: document.getElementById("ac-audio").value,
           },
+          pesoPremios: Number(document.getElementById("ac-peso").value),
           premios: {
             porIngreso: Number(document.getElementById("ac-ing").value),
             maxCampeon: Number(document.getElementById("ac-prize").value),
@@ -2885,48 +3033,50 @@ function renderAdminView() {
         renderAdminView();
       };
     });
-    document.querySelectorAll("[data-ac-del]").forEach((b) => {
-      b.onclick = () => {
-        const cid = b.dataset.acDel;
-        state.confirmDeleteCompId =
-          state.confirmDeleteCompId === cid ? null : cid;
-        renderAdminView();
-      };
-    });
-    document.querySelectorAll("[data-ac-del-cancel]").forEach((b) => {
-      b.onclick = () => {
-        state.confirmDeleteCompId = null;
-        renderAdminView();
-      };
-    });
-    document.querySelectorAll("[data-ac-del-confirm]").forEach((b) => {
-      b.onclick = async () => {
-        try {
-          const cid = b.dataset.acDelConfirm;
-          const comp = compMap.get(cid);
-          const expected = String(comp?.name || "").trim();
-          const typed = String(
-            document.querySelector(`[data-ac-del-input="${CSS.escape(cid)}"]`)
-              ?.value || "",
-          ).trim();
-          if (!expected || typed.toLowerCase() !== expected.toLowerCase()) {
-            throw new Error(
-              `Para confirmar, escribe exactamente "${expected}".`,
-            );
-          }
-          const res = await deleteCompetitionCascade(cid);
-          state.confirmDeleteCompId = null;
-          if (state.editingCompId === cid) state.editingCompId = null;
-          if (state.activeCompId === cid) state.activeCompId = "";
-          showFeedback(
-            `Competición "${res.name}" eliminada (${res.deletedMatches} partidos y ${res.deletedRules} reglas borrados).`,
-          );
+    if (isAdmin) {
+      document.querySelectorAll("[data-ac-del]").forEach((b) => {
+        b.onclick = () => {
+          const cid = b.dataset.acDel;
+          state.confirmDeleteCompId =
+            state.confirmDeleteCompId === cid ? null : cid;
           renderAdminView();
-        } catch (err) {
-          showFeedback(err.message, true);
-        }
-      };
-    });
+        };
+      });
+      document.querySelectorAll("[data-ac-del-cancel]").forEach((b) => {
+        b.onclick = () => {
+          state.confirmDeleteCompId = null;
+          renderAdminView();
+        };
+      });
+      document.querySelectorAll("[data-ac-del-confirm]").forEach((b) => {
+        b.onclick = async () => {
+          try {
+            const cid = b.dataset.acDelConfirm;
+            const comp = compMap.get(cid);
+            const expected = String(comp?.name || "").trim();
+            const typed = String(
+              document.querySelector(`[data-ac-del-input="${CSS.escape(cid)}"]`)
+                ?.value || "",
+            ).trim();
+            if (!expected || typed.toLowerCase() !== expected.toLowerCase()) {
+              throw new Error(
+                `Para confirmar, escribe exactamente "${expected}".`,
+              );
+            }
+            const res = await deleteCompetitionCascade(cid);
+            state.confirmDeleteCompId = null;
+            if (state.editingCompId === cid) state.editingCompId = null;
+            if (state.activeCompId === cid) state.activeCompId = "";
+            showFeedback(
+              `Competición "${res.name}" eliminada (${res.deletedMatches} partidos y ${res.deletedRules} reglas borrados).`,
+            );
+            renderAdminView();
+          } catch (err) {
+            showFeedback(err.message, true);
+          }
+        };
+      });
+    }
     document.querySelectorAll("[data-ac-add]").forEach((b) => {
       b.onclick = async () => {
         try {
@@ -3105,7 +3255,7 @@ function renderAdminView() {
       Math.round(Number(state.ligaConfig?.partidos?.premioAmistoso) || 0),
     );
     document.getElementById("atab-amistosos").innerHTML = `
-            <h3>Gestión de Amistosos (Solo Admin / Bot)</h3>
+            <h3>Gestión de Amistosos (Admin / Staff / Bot)</h3>
             <p class="field-help" style="margin:4px 0 12px;">Programa cruces manuales, sortea encuentros o liquida premios pendientes. Premio actual por jugar: <strong>${eur(friendlyPrize)}</strong> por club.</p>
             <div class="comp-form-stack">
                 <details class="comp-guide">
@@ -3357,7 +3507,7 @@ function renderAdminView() {
   }
 
   // 6. CONFIGURACIÓN DE CONSTANTES
-  if (state.adminTab === "config") {
+  if (state.adminTab === "config" && isAdmin) {
     const c = state.ligaConfig || DEFAULT_LIGA_CONFIG;
     const ec = c.economia,
       mp = { ...DEFAULT_MULTIPLICADOR_POSICION, ...(c.multiplicadorPosicion || {}) },
@@ -3407,7 +3557,7 @@ function renderAdminView() {
                     <div class="form-grid-2">
                         <label>Rendimiento mínimo <input id="cg-rmin" type="number" step="0.05" min="0.1" value="${ec.rendimientoMin}"><span class="field-help">Equivale a GRL 0.</span></label>
                         <label>Rendimiento máximo <input id="cg-rmax" type="number" step="0.05" min="0.5" value="${ec.rendimientoMax}"><span class="field-help">Equivale a GRL 100.</span></label>
-                        <label>Puntaje de referencia (promedio) <input id="cg-pref" type="number" step="1" min="1" value="${ec.puntajeReferencia ?? 550}"><span class="field-help">Puntaje considerado "normal" (cambio 0%).</span></label>
+                        <label>Puntaje de referencia (promedio) <input id="cg-pref" type="number" step="1" min="1" value="${ec.puntajeReferencia ?? 1100}"><span class="field-help">Puntaje considerado "normal" del partido completo (2 tiempos · cambio 0%).</span></label>
                         <label>Factor impacto puntaje (%) <input id="cg-imp" type="number" step="0.5" min="0.1" value="${ec.impactoPuntajePct ?? 10}"><span class="field-help">Sensibilidad: mayor número = cambios más bruscos.</span></label>
                         <label>Cambio máx. por jornada (%) <input id="cg-cmax" type="number" step="0.5" min="0.5" value="${ec.cambioRendimientoMaxJornadaPct ?? 6}"><span class="field-help">Tope máximo que puede subir o bajar en un solo partido.</span></label>
                     </div>
@@ -3436,26 +3586,31 @@ function renderAdminView() {
                             <div class="comp-form-step">Bloque 4</div>
                             <h4>Partidos y premios de temporada</h4>
                         </div>
-                        <span class="field-help">Puntuación en tablas, amistosos y galardones</span>
+                        <span class="field-help">Tablas, amistosos y cálculo en vivo de galardones</span>
+                    </div>
+                    <div class="comp-prize-box">
+                        <strong>Guía rápida de este bloque:</strong>
+                        <ul style="margin:6px 0 0;padding-left:18px;display:grid;gap:4px;">
+                            <li><strong>Tabla y walkover:</strong> define cuántos puntos suma cada resultado en ligas y el marcador automático cuando un club no se presenta.</li>
+                            <li><strong>Amistosos:</strong> monto económico que recibe cada club al cerrar el marcador de un amistoso aceptado.</li>
+                            <li><strong>Balón de Oro y Mejor Equipo (en vivo):</strong> se calculan al vuelo con <code>GRL + bonus</code>. Cada competición aporta <code>peso × % puesto × factor</code> — Ligas: 1.º 100%, 2.º 65%, 3.º 40%, 4.º 20% · Copas: Campeón 100%, Final 65%, Semifinal 35%, Cuartos 15%. El peso de cada torneo se ajusta en <em>Admin → Competiciones</em>.</li>
+                            <li><strong>Guante de Oro:</strong> multiplica las atajadas por el valor configurado y añade bonus al portero si su club queda 1.º/Campeón (<code>+50</code>) o 2.º/Finalista (<code>+25</code>).</li>
+                        </ul>
                     </div>
                     <div class="cfg-subhead">Tabla, walkover y amistosos</div>
                     <div class="form-grid-2">
-                        <label>Puntos Victoria <input id="cg-pwin" type="number" value="${pa.puntosVictoria}"></label>
-                        <label>Puntos Empate <input id="cg-pdraw" type="number" value="${pa.puntosEmpate}"></label>
-                        <label>Puntos Derrota <input id="cg-ploss" type="number" value="${pa.puntosDerrota}"></label>
-                        <label>Walkover Goles Favor <input id="cg-wof" type="number" min="1" value="${pa.walkoverGolesFavor}"></label>
-                        <label>Walkover Goles Contra <input id="cg-woc" type="number" min="0" value="${pa.walkoverGolesContra}"></label>
+                        <label>Puntos Victoria <input id="cg-pwin" type="number" value="${pa.puntosVictoria}"><span class="field-help">Puntos sumados al ganador en ligas.</span></label>
+                        <label>Puntos Empate <input id="cg-pdraw" type="number" value="${pa.puntosEmpate}"><span class="field-help">Puntos para cada club si empatan.</span></label>
+                        <label>Puntos Derrota <input id="cg-ploss" type="number" value="${pa.puntosDerrota}"><span class="field-help">Normalmente 0.</span></label>
+                        <label>Walkover Goles Favor <input id="cg-wof" type="number" min="1" value="${pa.walkoverGolesFavor}"><span class="field-help">Goles otorgados al club presente (ej. 3).</span></label>
+                        <label>Walkover Goles Contra <input id="cg-woc" type="number" min="0" value="${pa.walkoverGolesContra}"><span class="field-help">Goles del club ausente (normalmente 0).</span></label>
                         <label>Premio por jugar amistoso (€) <input id="cg-pamis" type="number" min="0" value="${pa.premioAmistoso ?? 0}"><span class="field-help">Monto abonado a cada club al cerrar el marcador de un amistoso aceptado.</span></label>
                     </div>
-                    <div class="cfg-subhead" style="margin-top:6px;">Premios individuales y mejor equipo</div>
+                    <div class="cfg-subhead" style="margin-top:6px;">Premios individuales y mejor equipo (en vivo)</div>
                     <div class="form-grid-2">
-                        <label>Balón Oro · Gol <input id="cg-bgol" type="number" min="0" value="${pr.balonGol}"></label>
-                        <label>Balón Oro · Asist. <input id="cg-basist" type="number" min="0" value="${pr.balonAsistencia}"></label>
-                        <label>Guante Oro · Atajada <input id="cg-gataj" type="number" min="0" value="${pr.guanteAtajada}"></label>
-                        <label>Mejor Equipo · Victoria <input id="cg-eqw" type="number" value="${pr.equipoVictoria}"></label>
-                        <label>Mejor Equipo · Empate <input id="cg-eqd" type="number" value="${pr.equipoEmpate}"></label>
-                        <label>Mejor Equipo · Derrota <input id="cg-eql" type="number" value="${pr.equipoDerrota}"></label>
-                        <label>Mejor Equipo · Gol <input id="cg-eqg" type="number" value="${pr.equipoGol}"></label>
+                        <label>Top X jugadores · Mejor Equipo <input id="cg-topx" type="number" min="1" max="30" value="${pr.topXMejorEquipo ?? 8}"><span class="field-help">Cantidad de jugadores con mayor GRL que se promedian por club.</span></label>
+                        <label>Factor peso de competiciones <input id="cg-fpw" type="number" step="0.1" min="0" max="10" value="${pr.factorPesoPremios ?? 1}"><span class="field-help">Multiplica el bonus de cada competición (1 = tal cual el peso).</span></label>
+                        <label>Guante Oro · Atajada <input id="cg-gataj" type="number" min="0" value="${pr.guanteAtajada}"><span class="field-help">Puntos sumados por cada atajada oficial registrada.</span></label>
                     </div>
                 </div>
 
@@ -3478,8 +3633,18 @@ function renderAdminView() {
                 </div>
 
                 <details class="cfg-details">
-                    <summary><span>Avanzado · Puntos de rendimiento por sector (referencia antigua)</span><span style="font-size:11px;font-weight:700;">Mostrar / ocultar ▾</span></summary>
-                    <p class="field-help" style="margin:0 0 10px;">Solo se conserva por compatibilidad con el sistema anterior de goles y asistencias. El cálculo actual usa el puntaje del partido (Bloque 2 y 3).</p>
+                    <summary><span>Avanzado · Parámetros antiguos (solo compatibilidad)</span><span style="font-size:11px;font-weight:700;">Mostrar / ocultar ▾</span></summary>
+                    <p class="field-help" style="margin:0 0 10px;">Solo se conservan por compatibilidad con el sistema anterior de goles y asistencias. El cálculo actual usa el puntaje del partido (Bloque 2 y 3) y los premios en vivo por GRL y peso de competición (Bloque 4).</p>
+                    <div class="cfg-subhead">Premios antiguos (no usados en el cálculo actual)</div>
+                    <div class="form-grid-2" style="margin-bottom:10px;">
+                        <label>Balón Oro · Gol <input id="cg-bgol" type="number" min="0" value="${pr.balonGol}"></label>
+                        <label>Balón Oro · Asist. <input id="cg-basist" type="number" min="0" value="${pr.balonAsistencia}"></label>
+                        <label>Mejor Equipo · Victoria <input id="cg-eqw" type="number" value="${pr.equipoVictoria}"></label>
+                        <label>Mejor Equipo · Empate <input id="cg-eqd" type="number" value="${pr.equipoEmpate}"></label>
+                        <label>Mejor Equipo · Derrota <input id="cg-eql" type="number" value="${pr.equipoDerrota}"></label>
+                        <label>Mejor Equipo · Gol <input id="cg-eqg" type="number" value="${pr.equipoGol}"></label>
+                    </div>
+                    <div class="cfg-subhead">Puntos de rendimiento por sector</div>
                     <div class="form-grid-2">
                         <label>Delanteros (DEL, EXT) · Gol <input id="cg-del-g" type="number" step="0.5" min="0" value="${sp.delantero.gol}"></label>
                         <label>Delanteros (DEL, EXT) · Asist. <input id="cg-del-a" type="number" step="0.5" min="0" value="${sp.delantero.asistencia}"></label>
@@ -3504,7 +3669,7 @@ function renderAdminView() {
       if (!box) return;
       const rMin = Number(document.getElementById("cg-rmin").value) || 0.7;
       const rMax = Number(document.getElementById("cg-rmax").value) || 1.2;
-      const pref = Math.max(1, Number(document.getElementById("cg-pref").value) || 550);
+      const pref = Math.max(1, Number(document.getElementById("cg-pref").value) || 1100);
       const imp = Number(document.getElementById("cg-imp").value) || 10;
       const cmax = Math.max(0.5, Number(document.getElementById("cg-cmax").value) || 6);
       const simDelta = (pts) => {
@@ -3591,6 +3756,8 @@ function renderAdminView() {
             premioAmistoso: Number(document.getElementById("cg-pamis").value),
           },
           premiosTemporada: {
+            topXMejorEquipo: Number(document.getElementById("cg-topx").value),
+            factorPesoPremios: Number(document.getElementById("cg-fpw").value),
             balonGol: Number(document.getElementById("cg-bgol").value),
             balonAsistencia: Number(document.getElementById("cg-basist").value),
             guanteAtajada: Number(document.getElementById("cg-gataj").value),
@@ -3619,7 +3786,7 @@ function renderAdminView() {
   }
 
   // 7. RESPALDO Y REINICIO
-  if (state.adminTab === "backup") {
+  if (state.adminTab === "backup" && isAdmin) {
     document.getElementById("atab-backup").innerHTML = `
             <h3>Respaldo y Reinicio</h3>
             <p class="field-help" style="margin:4px 0 12px;">Descarga copias de seguridad antes de hacer cambios importantes o restaura un respaldo anterior.</p>

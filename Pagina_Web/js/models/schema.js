@@ -324,6 +324,25 @@ export function createDivisionDoc({
   };
 }
 
+export function suggestCompetitionAwardWeight({
+  type = "LEAGUE",
+  themeSlug = "laliga",
+  esDivisionOficial = false,
+  tier = 1,
+} = {}) {
+  if (themeSlug === "champions") return 7;
+  if (themeSlug === "europa") return 4;
+  if (esDivisionOficial || type === "LEAGUE") {
+    const t = Math.max(1, Math.round(Number(tier) || 1));
+    if (t === 1) return 5;
+    if (t === 2) return 3;
+    if (t === 3) return 2;
+    return 1;
+  }
+  if (type === "CUP" || themeSlug === "custom-cup") return 3;
+  return 2;
+}
+
 export function createCompetitionDoc({
   seasonId,
   name,
@@ -342,6 +361,7 @@ export function createCompetitionDoc({
   participantTeamIds = [],
   fixtureGenerated = false,
   premios = {},
+  pesoPremios = null,
 }) {
   if (!COMPETITION_TYPES.includes(type)) {
     throw new Error(`Tipo de competición inválido: ${type}`);
@@ -464,6 +484,26 @@ export function createCompetitionDoc({
     eligibleDivisionIds: uniqueStringArray(eligibleDivisionIds),
     participantTeamIds: participants,
     fixtureGenerated: Boolean(fixtureGenerated),
+    pesoPremios: (() => {
+      const parsed =
+        pesoPremios === null || pesoPremios === undefined || pesoPremios === ""
+          ? suggestCompetitionAwardWeight({
+              type,
+              themeSlug,
+              esDivisionOficial,
+              tier,
+            })
+          : Number(pesoPremios);
+      if (!Number.isFinite(parsed)) {
+        return suggestCompetitionAwardWeight({
+          type,
+          themeSlug,
+          esDivisionOficial,
+          tier,
+        });
+      }
+      return Math.round(Math.min(20, Math.max(0, parsed)) * 10) / 10;
+    })(),
     premios: {
       porIngreso,
       maxCampeon,

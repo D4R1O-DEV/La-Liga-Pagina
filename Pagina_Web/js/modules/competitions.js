@@ -14,7 +14,8 @@ import {
   arrayRemove,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
-import { db } from "../firebase.js";
+import { auth, db } from "../firebase.js";
+import { getUserRole, isAdminRole } from "../config.js";
 import {
   buildMatchId,
   buildTeamStatsId,
@@ -758,6 +759,9 @@ export async function startNewSeasonWithTransition({
  * Conserva intactos los clubes y jugadores (limpiando solo sus matchIds y statsBySeason de esa temporada).
  */
 export async function deleteSeasonCascade(seasonId) {
+  if (!isAdminRole(getUserRole(auth.currentUser?.uid))) {
+    throw new Error("Solo Admin/Owner puede eliminar temporadas.");
+  }
   if (!seasonId) throw new Error("Falta seasonId.");
 
   const [
@@ -848,6 +852,9 @@ export async function deleteSeasonCascade(seasonId) {
  * Conserva intactos los clubes, jugadores y movimientos económicos previos.
  */
 export async function deleteCompetitionCascade(competitionId) {
+  if (!isAdminRole(getUserRole(auth.currentUser?.uid))) {
+    throw new Error("Solo Admin/Owner puede eliminar competiciones.");
+  }
   if (!competitionId) throw new Error("Falta competitionId.");
 
   const compRef = doc(db, "competitions", competitionId);
