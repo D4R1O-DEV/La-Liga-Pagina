@@ -24,7 +24,7 @@
 <div class="liga-site-meta">
     <div class="liga-site-meta-left">
         <strong>LA LIGA ILEGAL SOCCER</strong>
-        <span style="color:var(--text-muted);">Illegal Soccer · Roblox</span>
+        <span class="liga-site-meta-sub" style="color:var(--text-muted);">Illegal Soccer · Roblox</span>
         <select id="global-season-select" aria-label="Temporada activa"></select>
     </div>
     <div class="header-controls-right">
@@ -40,7 +40,7 @@
     </div>
 </div>
 
-<header class="top-bar">
+<header class="top-bar" id="top-bar">
     <nav class="nav-bar-left" aria-label="Secciones principales">
         <button class="nav-link-btn" data-view="competiciones">Ligas y Competiciones</button>
         <button class="nav-link-btn" data-view="clubes">Clubes</button>
@@ -51,6 +51,11 @@
         <img src="https://assets.laliga.com/assets/logos/LL_RGB_h_color/LL_RGB_h_color.png" alt="La Liga Ilegal Soccer">
         <span class="brand-home-tag">INICIO</span>
     </div>
+
+    <button type="button" class="mobile-nav-toggle" id="mobile-nav-toggle" aria-expanded="false" aria-controls="top-bar" aria-label="Abrir menú de navegación">
+        <i data-lucide="menu"></i>
+        <span>Menú</span>
+    </button>
 
     <nav class="nav-bar-right" aria-label="Premios y actualidad">
         <button class="nav-link-btn" data-view="premios">Balón de Oro</button>

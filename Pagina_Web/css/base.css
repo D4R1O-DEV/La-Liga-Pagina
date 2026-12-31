@@ -25,6 +25,12 @@
   font-family: "Plus Jakarta Sans", system-ui, sans-serif;
 }
 
+html,
+body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
 body {
   background: var(--bg-body);
   color: var(--text-main);
@@ -381,6 +387,24 @@ table.standings-table tbody tr.movement-relegation:hover td {
   height: 15px;
   stroke-width: 2;
   flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .container {
+    padding: 14px 12px;
+  }
+  .card {
+    padding: 16px 14px;
+    border-radius: 12px;
+    margin-bottom: 16px;
+  }
+  .laliga-hero {
+    padding: 16px 14px;
+  }
+  .laliga-hero-logo {
+    max-height: 44px;
+    max-width: 96px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -34,7 +34,7 @@ function getCompWeight(comp) {
  * Calcula Balón de Oro, Botas, Guante de Oro y Mejor Equipo EN VIVO y en memoria
  * (0 lecturas/escrituras extra en Firestore).
  * - Balón de Oro: GRL del jugador + bonus en vivo por puesto/ronda en las competiciones donde participó.
- * - Guante de Oro: igual que Balón de Oro, filtrado para porteros activos (POR o con atajadas), desempate por GRL y paradas.
+ * - Guante de Oro: igual que Balón de Oro, filtrado exclusivamente para arqueros activos (POR), desempate por GRL y paradas.
  * - Mejor Equipo: promedio GRL de los mejores X jugadores del club + bonus en vivo por puesto/ronda.
  */
 export function computeSeasonAwards({
@@ -164,7 +164,7 @@ export function computeSeasonAwards({
     const grl = round1(resolveGrl(j));
     const bonus = round1(playerAwardBonus.get(j.discordId) || 0);
     const isKeeper =
-      String(j.posicion || "").trim().toUpperCase() === "POR" || paradas > 0;
+      String(j.posicion || "").trim().toUpperCase() === "POR";
     const hasActivity =
       activeSeasonPlayers.has(j.discordId) ||
       goles > 0 ||

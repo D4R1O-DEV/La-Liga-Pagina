@@ -214,9 +214,18 @@ document.getElementById("btn-sound-toggle").onclick = () => {
   if (!state.soundEnabled) stopCompAudio();
 };
 
+function setMobileNavOpen(open) {
+  const bar = document.getElementById("top-bar");
+  const toggle = document.getElementById("mobile-nav-toggle");
+  if (!bar || !toggle) return;
+  bar.classList.toggle("is-menu-open", Boolean(open));
+  toggle.setAttribute("aria-expanded", open ? "true" : "false");
+}
+
 function switchView(viewName, openCompId = null) {
   if (viewName === "admin" && !state.auth.canEditMatches) viewName = "inicio";
   state.view = viewName;
+  setMobileNavOpen(false);
 
   if (viewName === "competiciones") {
     if (openCompId) {
@@ -303,6 +312,19 @@ document.querySelectorAll("[data-go-view]").forEach((btn) => {
   btn.onclick = () => switchView(btn.dataset.goView);
 });
 document.getElementById("brand-home-btn").onclick = () => switchView("inicio");
+const mobileNavBtn = document.getElementById("mobile-nav-toggle");
+if (mobileNavBtn) {
+  mobileNavBtn.onclick = () => {
+    const bar = document.getElementById("top-bar");
+    setMobileNavOpen(!bar?.classList.contains("is-menu-open"));
+  };
+  document.addEventListener("click", (e) => {
+    const bar = document.getElementById("top-bar");
+    if (bar?.classList.contains("is-menu-open") && !bar.contains(e.target)) {
+      setMobileNavOpen(false);
+    }
+  });
+}
 
 // ---------- AUTH ----------
 const authModal = document.getElementById("auth-modal");
@@ -1371,6 +1393,37 @@ function formatPlayerOptionLabel(j, pid = "") {
   return roblox ? `${primary} (@${roblox})` : primary;
 }
 
+function computeMatchPerformance10(puntaje, jugador, ligaConfig) {
+  if (
+    puntaje === null ||
+    puntaje === undefined ||
+    String(puntaje).trim() === ""
+  ) {
+    return null;
+  }
+  const rawPts = Number(puntaje);
+  if (!Number.isFinite(rawPts)) return null;
+  const cfg = ligaConfig || DEFAULT_LIGA_CONFIG;
+  const ec = cfg.economia || DEFAULT_LIGA_CONFIG.economia;
+  const multPos = cfg.multiplicadorPosicion || DEFAULT_MULTIPLICADOR_POSICION;
+  const posKey = String(jugador?.posicion || "").toUpperCase();
+  const posMult = Number(multPos[posKey] ?? 1);
+  const puntajeRef = Math.max(1, Number(ec.puntajeReferencia ?? 1100));
+  const impactoPct = Math.max(0.1, Number(ec.impactoPuntajePct ?? 10));
+  const maxDeltaPct = Math.max(
+    0.1,
+    Number(ec.cambioRendimientoMaxJornadaPct ?? 6),
+  );
+  const puntajeAjustado = rawPts * posMult;
+  const deltaBrutoPct = (puntajeAjustado / puntajeRef - 1) * impactoPct;
+  const deltaPct = Math.max(-maxDeltaPct, Math.min(maxDeltaPct, deltaBrutoPct));
+  const ratioAvance = deltaPct / maxDeltaPct;
+  const nota =
+    Math.round(Math.min(10, Math.max(1, 5.5 + 4.5 * ratioAvance)) * 10) / 10;
+  const tier = nota >= 7.5 ? "perf-high" : nota >= 5.5 ? "perf-mid" : "perf-low";
+  return { value: nota, text: nota.toFixed(1), tier };
+}
+
 // Cuadro eliminatorio centrado vertical y horizontalmente, con CAMPEÓN bajo la Final (Captura 3)
 function renderKnockoutBoard(comp, compMatches, teamsMap) {
   const jugMap = new Map(state.jugadores.map((j) => [j.discordId, j]));
@@ -1541,7 +1594,7 @@ function renderKnockoutBoard(comp, compMatches, teamsMap) {
                             </div>
                         </div>
                         <button type="button" class="ko-summary-btn" data-toggle-sum="${esc(m.id)}">${sumOpen ? "▴ Ocultar resumen" : "▾ Ver resumen"}</button>
-                        ${sumOpen ? `<div class="ko-summary-panel">${evs.length ? evs.map((ev) => { const p = getPlayerDisplayParts(jugMap.get(ev.jugadorId), ev.jugadorId); return `<div class="ko-summary-item"><span><strong>${esc(p.primary)}</strong>${p.roblox ? `<span class="ko-summary-roblox">@${esc(p.roblox)}</span>` : ""} <span style="opacity:.75;">· ${esc(teamsMap.get(ev.teamId)?.name || "")}</span></span><span><strong>${ev.goles || 0}G</strong> ${ev.asistencias || 0}A ${ev.paradas || 0}P${ev.puntaje !== null && ev.puntaje !== undefined ? ` · ${ev.puntaje} PTS` : ""}</span></div>`; }).join("") : "<span>Sin incidencias registradas</span>"}</div>` : ""}
+                        ${sumOpen ? `<div class="ko-summary-panel">${evs.length ? evs.map((ev) => { const j = jugMap.get(ev.jugadorId); const p = getPlayerDisplayParts(j, ev.jugadorId); const hasPts = ev.puntaje !== null && ev.puntaje !== undefined && ev.puntaje !== ""; const perf = hasPts ? computeMatchPerformance10(ev.puntaje, j, state.ligaConfig) : null; return `<div class="ko-summary-item"><span><strong>${esc(p.primary)}</strong>${p.roblox ? `<span class="ko-summary-roblox">@${esc(p.roblox)}</span>` : ""} <span style="opacity:.75;">· ${esc(teamsMap.get(ev.teamId)?.name || "")}</span></span><span>${hasPts ? `<strong>${esc(ev.puntaje)} PTS</strong> · ` : ""}<strong>${ev.goles || 0}G</strong> ${ev.asistencias || 0}A ${ev.paradas || 0}P${perf ? ` · <span class="ko-perf-badge ${perf.tier}" title="Rendimiento del partido (1.0–10.0)">${esc(perf.text)}/10</span>` : ""}</span></div>`; }).join("") : "<span>Sin incidencias registradas</span>"}</div>` : ""}
                         ${
                           canEdit && ready
                             ? `<div class="ko-admin-actions">
@@ -1668,6 +1721,9 @@ function renderMatchCardHtml(m, teamRankMap = new Map()) {
             const a = Number(ev.asistencias) || 0;
             const s = Number(ev.paradas) || 0;
             const hasPts = ev.puntaje !== null && ev.puntaje !== undefined && ev.puntaje !== "";
+            const perf = hasPts
+              ? computeMatchPerformance10(ev.puntaje, j, state.ligaConfig)
+              : null;
             return `
               <div class="inc-ev-card">
                 <div class="inc-ev-player">
@@ -1675,10 +1731,11 @@ function renderMatchCardHtml(m, teamRankMap = new Map()) {
                   ${rawRoblox ? `<span class="inc-ev-roblox">Roblox: @${esc(rawRoblox)}</span>` : ""}
                 </div>
                 <div class="inc-ev-stats">
+                  ${hasPts ? `<span class="inc-stat-pill pts">${esc(ev.puntaje)} PTS</span>` : ""}
                   <span class="inc-stat-pill gol${g === 0 ? " is-zero" : ""}">${g}G</span>
                   <span class="inc-stat-pill asi${a === 0 ? " is-zero" : ""}">${a}A</span>
                   <span class="inc-stat-pill par${s === 0 ? " is-zero" : ""}">${s}P</span>
-                  ${hasPts ? `<span class="inc-stat-pill pts">${esc(ev.puntaje)} PTS</span>` : ""}
+                  ${perf ? `<span class="inc-stat-pill perf ${perf.tier}" title="Rendimiento del partido (1.0–10.0)">${esc(perf.text)} <small>/10</small></span>` : ""}
                 </div>
               </div>`;
           })
@@ -2106,8 +2163,8 @@ function renderAwardsView() {
     },
     guante: {
       title: "Guante de Oro",
-      sub: "Mejor portero de la temporada (en vivo)",
-      crit: "Para porteros (POR o con atajadas) con actividad en la temporada: suma GRL actual (0–100) + bonus en vivo por puesto en liga (1.º 100%, 2.º 65%, 3.º 40%, 4.º 20%) o ronda en copa (Campeón 100%, Final 65%, Semi 35%, Cuartos 15%) multiplicado por el peso de cada competición donde jugó (desempate por GRL y atajadas).",
+      sub: "Mejor arquero de la temporada (en vivo)",
+      crit: "Solo participan arqueros (POR) con actividad en la temporada: suma GRL actual (0–100) + bonus en vivo por puesto en liga (1.º 100%, 2.º 65%, 3.º 40%, 4.º 20%) o ronda en copa (Campeón 100%, Final 65%, Semi 35%, Cuartos 15%) multiplicado por el peso de cada competición donde jugó (desempate por GRL y atajadas).",
     },
     equipo: {
       title: "Mejor Equipo",
@@ -3595,7 +3652,7 @@ function renderAdminView() {
                             <li><strong>Tabla y walkover:</strong> define cuántos puntos suma cada resultado en ligas y el marcador automático cuando un club no se presenta.</li>
                             <li><strong>Amistosos:</strong> monto económico que recibe cada club al cerrar el marcador de un amistoso aceptado.</li>
                             <li><strong>Balón de Oro, Guante de Oro y Mejor Equipo (en vivo):</strong> se calculan al vuelo con <code>GRL + bonus</code>. Cada competición aporta <code>peso × % puesto × factor</code> — Ligas: 1.º 100%, 2.º 65%, 3.º 40%, 4.º 20% · Copas: Campeón 100%, Final 65%, Semifinal 35%, Cuartos 15%. El peso de cada torneo se ajusta en <em>Admin → Competiciones</em>.</li>
-                            <li><strong>Guante de Oro y Mejor Equipo:</strong> el Guante de Oro aplica la misma fórmula de Balón de Oro filtrando porteros activos (<code>POR</code> o con atajadas, desempate por GRL y atajadas), y Mejor Equipo promedia los <em>Top X jugadores</em> con mayor GRL del club.</li>
+                            <li><strong>Guante de Oro y Mejor Equipo:</strong> el Guante de Oro aplica la misma fórmula de Balón de Oro filtrando exclusivamente arqueros activos (<code>POR</code>, desempate por GRL y atajadas), y Mejor Equipo promedia los <em>Top X jugadores</em> con mayor GRL del club.</li>
                         </ul>
                     </div>
                     <div class="cfg-subhead">Tabla, walkover y amistosos</div>
