@@ -1,6 +1,8 @@
 import { sortStandingsRows } from "./standings.js";
 import {
   calculateGRL,
+  KNOCKOUT_STAGE_PRIORITY,
+  normalizeKnockoutStage,
   suggestCompetitionAwardWeight,
 } from "../models/schema.js";
 
@@ -9,18 +11,11 @@ const round1 = (n) => Math.round((Number(n) || 0) * 10) / 10;
 const LEAGUE_RANK_SHARES = [1.0, 0.65, 0.4, 0.2];
 const STAGE_SHARES = {
   CAMPEON: 1.0,
-  FINAL: 0.65,
-  SEMIFINAL: 0.35,
-  CUARTOS: 0.15,
+  F: 0.65,
+  SF: 0.35,
+  QF: 0.15,
 };
-const STAGE_PRIORITY = [
-  "CAMPEON",
-  "FINAL",
-  "SEMIFINAL",
-  "CUARTOS",
-  "OCTAVOS",
-  "DIECISEISAVOS",
-];
+const STAGE_PRIORITY = KNOCKOUT_STAGE_PRIORITY;
 
 function getCompWeight(comp) {
   const raw = comp?.pesoPremios;
@@ -125,23 +120,25 @@ export function computeSeasonAwards({
       // KNOCKOUT o GROUP_AND_KNOCKOUT: mejor ronda alcanzada hasta el momento
       const highestByTeam = new Map();
       const setBest = (teamId, stage) => {
-        if (!teamId || teamId === "TBD" || !STAGE_PRIORITY.includes(stage)) return;
+        const norm = normalizeKnockoutStage(stage);
+        if (!teamId || teamId === "TBD" || !STAGE_PRIORITY.includes(norm)) return;
         const cur = highestByTeam.get(teamId);
-        if (!cur || STAGE_PRIORITY.indexOf(stage) < STAGE_PRIORITY.indexOf(cur)) {
-          highestByTeam.set(teamId, stage);
+        if (!cur || STAGE_PRIORITY.indexOf(norm) < STAGE_PRIORITY.indexOf(cur)) {
+          highestByTeam.set(teamId, norm);
         }
       };
 
       for (const m of compMatches) {
-        if (m.stage === "FINAL" && ["PLAYED", "WALKOVER"].includes(m.status) && m.winnerTeamId) {
+        const normStage = normalizeKnockoutStage(m.stage);
+        if (normStage === "F" && ["PLAYED", "WALKOVER"].includes(m.status) && m.winnerTeamId) {
           setBest(m.winnerTeamId, "CAMPEON");
           const runner =
             m.homeTeamId === m.winnerTeamId ? m.awayTeamId : m.homeTeamId;
-          setBest(runner, "FINAL");
+          setBest(runner, "F");
           continue;
         }
-        setBest(m.homeTeamId, m.stage);
-        setBest(m.awayTeamId, m.stage);
+        setBest(m.homeTeamId, normStage);
+        setBest(m.awayTeamId, normStage);
       }
 
       for (const [clubId, stage] of highestByTeam.entries()) {

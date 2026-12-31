@@ -279,6 +279,10 @@
                         <select id="viewer-stage-filter" aria-label="Seleccionar jornada"></select>
                         <button type="button" class="btn sec sm" id="viewer-md-next">Siguiente <i data-lucide="chevron-right"></i></button>
                     </div>
+                    <div id="viewer-md-admin-bar" class="matchday-admin-bar" hidden>
+                        <span id="viewer-md-active-label" class="matchday-active-label"></span>
+                        <button type="button" class="btn sec sm" id="viewer-md-advance">Avanzar jornada/ronda →</button>
+                    </div>
                 </div>
                 <div class="card-body-pad">
                     <div id="viewer-matches-list" class="matches-grid"></div>
@@ -337,8 +341,12 @@
     <section id="view-mercado" class="view-section" hidden>
         <div class="market-layout">
             <aside class="market-rail" data-aos="fade-up">
-                <h3>Filtros</h3>
+                <div class="market-rail-head">
+                    <h3>Filtros</h3>
+                    <span id="mk-active-count" class="mk-active-count" hidden>0 activos</span>
+                </div>
                 <p class="field-help">Los fichajes y ofertas se gestionan mediante el bot de Discord.</p>
+                <button type="button" id="mk-reset" class="btn sec sm mk-reset-btn" hidden>Restablecer filtros</button>
                 <label class="field-help">Buscar <input id="mk-search" type="search" placeholder="Apodo, Roblox, Discord o club"></label>
                 <label class="field-help">División <select id="mk-div"><option value="">Todas</option></select></label>
                 <label class="field-help">Posición
@@ -404,12 +412,14 @@
                         <option value="salon_fama">Salón de la Fama</option>
                     </select>
                 </label>
-                </label>
                 <label class="field-help">Ordenar por
                     <select id="mk-order">
                         <option value="value-desc">Mayor valor</option><option value="value-asc">Menor valor</option>
                         <option value="grl-desc">Mayor GRL</option><option value="grl-asc">Menor GRL</option>
-                        <option value="goals-desc">Más goles</option><option value="name-asc">Nombre A–Z</option>
+                        <option value="goals-desc">Más goles</option>
+                        <option value="assists-desc">Más asistencias</option>
+                        <option value="saves-desc">Más paradas</option>
+                        <option value="name-asc">Nombre A–Z</option>
                     </select>
                 </label>
             </aside>

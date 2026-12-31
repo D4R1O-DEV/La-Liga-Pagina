@@ -10,6 +10,8 @@ import {
   calculateGRL,
   calculateKnockoutPrizes,
   DEFAULT_MULTIPLICADOR_POSICION,
+  isMatchUnlocked,
+  normalizeKnockoutStage,
   POSICION_CUMULOS,
   POSICIONES,
   suggestCompetitionAwardWeight,
@@ -31,6 +33,7 @@ import {
 import { subscribeMovimientos, subscribeSeasons } from "./modules/divisions.js";
 import {
   addParticipantToCompetition,
+  advanceCompetitionMatchday,
   createCompetition,
   deleteCompetitionCascade,
   deleteSeasonCascade,
@@ -1119,8 +1122,10 @@ function renderCompetitionsView() {
   );
   const isKnockout = comp.format === "KNOCKOUT";
 
+  const activeMd = Math.max(1, Number(comp.currentMatchday) || 1);
+  const unitShort = isKnockout ? "R" : "J";
   document.getElementById("comp-viewer-meta").textContent =
-    `${comp.participantTeamIds?.length || 0}/${comp.maxParticipants || "—"} clubes · ${comp.isDoubleRound ? "Ida y vuelta" : "Una vuelta"}`;
+    `${comp.participantTeamIds?.length || 0}/${comp.maxParticipants || "—"} clubes · ${comp.isDoubleRound ? "Ida y vuelta" : "Una vuelta"} · Activa: ${unitShort}${activeMd}`;
   document.getElementById("viewer-standings-hero").hidden = isKnockout;
   document.getElementById("viewer-standings-title").textContent =
     `${comp.name} · Tabla de Posiciones`;
@@ -1199,17 +1204,24 @@ function renderCompetitionsView() {
 
   const stageKeys = [];
   const stageLabels = new Map();
+  const stageKeyOf = (m) =>
+    `${normalizeKnockoutStage(m.stage) || "LEAGUE"}|${Number(m.matchday) || 1}`;
+
   [...compMatches]
-    .sort((a, b) => Number(a.matchday) - Number(b.matchday))
+    .sort((a, b) => (Number(a.matchday) || 1) - (Number(b.matchday) || 1))
     .forEach((m) => {
-      const key = `${m.stage}|${m.matchday}`;
+      const md = Number(m.matchday) || 1;
+      const normStage = normalizeKnockoutStage(m.stage) || "LEAGUE";
+      const key = stageKeyOf(m);
       if (!stageLabels.has(key)) {
         stageKeys.push(key);
+        const stateTag =
+          md === activeMd ? " · Activa" : md > activeMd ? " · Bloqueada" : "";
         stageLabels.set(
           key,
           comp.format === "ROUND_ROBIN"
-            ? `Jornada ${m.matchday}`
-            : `${m.stage} · Jornada ${m.matchday}`,
+            ? `Jornada ${md}${stateTag}`
+            : `${normStage} · Ronda ${md}${stateTag}`,
         );
       }
     });
@@ -1217,11 +1229,12 @@ function renderCompetitionsView() {
   const stageSel = document.getElementById("viewer-stage-filter");
   const prevBtn = document.getElementById("viewer-md-prev");
   const nextBtn = document.getElementById("viewer-md-next");
+  const mdAdminBar = document.getElementById("viewer-md-admin-bar");
+  const mdActiveLabel = document.getElementById("viewer-md-active-label");
+  const mdAdvanceBtn = document.getElementById("viewer-md-advance");
 
   if (!stageKeys.includes(state.viewerStageKey)) {
-    const activeTarget = stageKeys.find((k) =>
-      k.endsWith(`|${comp.currentMatchday || 1}`),
-    );
+    const activeTarget = stageKeys.find((k) => k.endsWith(`|${activeMd}`));
     state.viewerStageKey = activeTarget || stageKeys[0] || "";
   }
 
@@ -1235,17 +1248,53 @@ function renderCompetitionsView() {
     : '<option value="">Sin jornadas</option>';
   stageSel.value = state.viewerStageKey;
 
+  const hasNextMd = compMatches.some(
+    (m) => (Number(m.matchday) || 1) === activeMd + 1,
+  );
+  if (mdAdminBar && mdActiveLabel && mdAdvanceBtn) {
+    const showAdminMdBar = state.auth.canEditMatches && compMatches.length > 0;
+    mdAdminBar.hidden = !showAdminMdBar;
+    if (showAdminMdBar) {
+      const unitWord = isKnockout ? "Ronda" : "Jornada";
+      mdActiveLabel.textContent = `${unitWord} activa: ${unitShort}${activeMd} (jugables hasta ${unitShort}${activeMd})`;
+      mdAdvanceBtn.disabled = !hasNextMd;
+      mdAdvanceBtn.textContent = hasNextMd
+        ? `Avanzar a ${unitWord.toLowerCase()} ${activeMd + 1} →`
+        : `Última ${unitWord.toLowerCase()} activa`;
+      mdAdvanceBtn.onclick = async () => {
+        try {
+          mdAdvanceBtn.disabled = true;
+          const res = await advanceCompetitionMatchday(comp.id);
+          const nextKey = stageKeys.find((k) =>
+            k.endsWith(`|${res.currentMatchday}`),
+          );
+          if (nextKey) state.viewerStageKey = nextKey;
+          showFeedback(
+            `${unitWord} avanzada a ${unitShort}${res.currentMatchday} (${res.nextMatchCount} partido(s) desbloqueados).`,
+          );
+        } catch (err) {
+          showFeedback(err.message, true);
+          mdAdvanceBtn.disabled = !hasNextMd;
+        }
+      };
+    }
+  }
+
   const renderFilteredMatches = () => {
     const idx = stageKeys.indexOf(state.viewerStageKey);
     if (prevBtn) prevBtn.disabled = idx <= 0;
     if (nextBtn) nextBtn.disabled = idx < 0 || idx >= stageKeys.length - 1;
     const filtered = state.viewerStageKey
-      ? compMatches.filter(
-          (m) => `${m.stage}|${m.matchday}` === state.viewerStageKey,
-        )
+      ? compMatches
+          .filter((m) => stageKeyOf(m) === state.viewerStageKey)
+          .sort(
+            (a, b) =>
+              String(a.tieKey || a.id).localeCompare(String(b.tieKey || b.id)) ||
+              (Number(a.leg) || 1) - (Number(b.leg) || 1),
+          )
       : [];
     document.getElementById("viewer-matches-list").innerHTML =
-      filtered.map((m) => renderMatchCardHtml(m, teamRankMap)).join("") ||
+      filtered.map((m) => renderMatchCardHtml(m, teamRankMap, comp)).join("") ||
       '<div class="empty-dashed-box">No hay partidos en esta jornada.</div>';
     bindViewerMatchEvents(compMatches);
     refreshVisualPlugins();
@@ -1441,16 +1490,21 @@ function renderKnockoutBoard(comp, compMatches, teamsMap) {
     return;
   }
 
-  const stageOrder = [
-    "DIECISEISAVOS",
-    "OCTAVOS",
-    "CUARTOS",
-    "SEMIFINAL",
-    "FINAL",
-  ];
-  const stages = stageOrder.filter((s) =>
-    compMatches.some((m) => m.stage === s),
-  );
+  const stageRank = (norm) => {
+    if (norm === "F") return 999999;
+    if (norm === "SF") return 999990;
+    if (norm === "QF") return 999980;
+    if (norm === "R16") return 999970;
+    if (norm === "R32") return 999960;
+    const m = String(norm).match(/^R(\d+)$/);
+    if (m) return 100000 - Number(m[1]);
+    return 500000;
+  };
+  const stages = [
+    ...new Set(compMatches.map((m) => normalizeKnockoutStage(m.stage))),
+  ]
+    .filter(Boolean)
+    .sort((a, b) => stageRank(a) - stageRank(b));
   const canEdit = state.auth.canEditMatches;
 
   const buildIncEditor = (m, hName, aName) => {
@@ -1506,14 +1560,18 @@ function renderKnockoutBoard(comp, compMatches, teamsMap) {
         </div>`;
   };
 
-  const finalMatch = compMatches.find((m) => m.stage === "FINAL");
+  const finalMatch = compMatches.find(
+    (m) => normalizeKnockoutStage(m.stage) === "F",
+  );
   const champName = finalMatch?.winnerTeamId
     ? teamsMap.get(finalMatch.winnerTeamId)?.name || finalMatch.winnerTeamId
     : "Por definir";
 
   const colsHtml = stages
     .map((st) => {
-      const stMatches = compMatches.filter((m) => m.stage === st);
+      const stMatches = compMatches.filter(
+        (m) => normalizeKnockoutStage(m.stage) === st,
+      );
       const tiesMap = new Map();
       for (const m of stMatches) {
         const key = m.tieKey || m.id;
@@ -1575,28 +1633,36 @@ function renderKnockoutBoard(comp, compMatches, teamsMap) {
                 ? "Por definir"
                 : teamsMap.get(m.awayTeamId)?.name || m.awayTeamId;
             const ready = m.homeTeamId !== "TBD" && m.awayTeamId !== "TBD";
+            const unlocked = isMatchUnlocked(m, comp);
+            const canEditLeg = canEdit && ready && unlocked;
             const legLabel = leg2
               ? idx === 0
                 ? "Ida"
                 : "Vuelta"
               : "Partido único";
+            const mdLabel = `R${Number(m.matchday) || 1}`;
+            const lockedNotice =
+              !unlocked && m.status === "PENDING"
+                ? `<span class="ko-locked-tag">Bloqueada (${mdLabel})</span>`
+                : "";
             const evs = m.events || [];
             const sumOpen = state.openSummaryIds.has(m.id);
 
             return `
-                    <div class="ko-leg-block">
+                    <div class="ko-leg-block${!unlocked && m.status === "PENDING" ? " is-locked" : ""}">
                         <div class="ko-leg-title">${esc(hN)} vs ${esc(aN)}</div>
                         <div class="ko-leg-row">
-                            <span class="ko-leg-sub">${legLabel} · ${esc(hN)} / ${esc(aN)}</span>
+                            <span class="ko-leg-sub">${mdLabel} · ${legLabel} · ${esc(hN)} / ${esc(aN)}</span>
                             <div class="ko-scores">
-                                <input class="ko-score-input" type="number" min="0" data-vhs="${esc(m.id)}" value="${m.homeScore ?? ""}" ${!(canEdit && ready) ? "disabled" : ""}>
-                                <input class="ko-score-input" type="number" min="0" data-vas="${esc(m.id)}" value="${m.awayScore ?? ""}" ${!(canEdit && ready) ? "disabled" : ""}>
+                                <input class="ko-score-input" type="number" min="0" data-vhs="${esc(m.id)}" value="${m.homeScore ?? ""}" ${!canEditLeg ? "disabled" : ""}>
+                                <input class="ko-score-input" type="number" min="0" data-vas="${esc(m.id)}" value="${m.awayScore ?? ""}" ${!canEditLeg ? "disabled" : ""}>
                             </div>
                         </div>
+                        ${lockedNotice}
                         <button type="button" class="ko-summary-btn" data-toggle-sum="${esc(m.id)}">${sumOpen ? "▴ Ocultar resumen" : "▾ Ver resumen"}</button>
                         ${sumOpen ? `<div class="ko-summary-panel">${evs.length ? evs.map((ev) => { const j = jugMap.get(ev.jugadorId); const p = getPlayerDisplayParts(j, ev.jugadorId); const hasPts = ev.puntaje !== null && ev.puntaje !== undefined && ev.puntaje !== ""; const perf = hasPts ? computeMatchPerformance10(ev.puntaje, j, state.ligaConfig) : null; return `<div class="ko-summary-item"><span><strong>${esc(p.primary)}</strong>${p.roblox ? `<span class="ko-summary-roblox">@${esc(p.roblox)}</span>` : ""} <span style="opacity:.75;">· ${esc(teamsMap.get(ev.teamId)?.name || "")}</span></span><span>${hasPts ? `<strong>${esc(ev.puntaje)} PTS</strong> · ` : ""}<strong>${ev.goles || 0}G</strong> ${ev.asistencias || 0}A ${ev.paradas || 0}P${perf ? ` · <span class="ko-perf-badge ${perf.tier}" title="Rendimiento del partido (1.0–10.0)">${esc(perf.text)}/10</span>` : ""}</span></div>`; }).join("") : "<span>Sin incidencias registradas</span>"}</div>` : ""}
                         ${
-                          canEdit && ready
+                          canEditLeg
                             ? `<div class="ko-admin-actions">
                             <button class="btn sm" data-vsave="${esc(m.id)}">Guardar</button>
                             <button class="btn sec sm" data-vwo="${esc(m.id)}|HOME">WO L</button>
@@ -1606,7 +1672,7 @@ function renderKnockoutBoard(comp, compMatches, teamsMap) {
                         </div>`
                             : ""
                         }
-                        ${buildIncEditor(m, hN, aN)}
+                        ${canEditLeg ? buildIncEditor(m, hN, aN) : ""}
                     </div>`;
           };
 
@@ -1614,6 +1680,8 @@ function renderKnockoutBoard(comp, compMatches, teamsMap) {
           const winnerName = winnerId
             ? teamsMap.get(winnerId)?.name || winnerId
             : "";
+          const canEditPen =
+            canEdit && isTiedTie && isMatchUnlocked(lastLeg, comp);
 
           return `
                 <div class="ko-tie-card">
@@ -1621,7 +1689,7 @@ function renderKnockoutBoard(comp, compMatches, teamsMap) {
                     <div class="ko-tie-footer">
                         ${globalText ? `<span>${esc(globalText)}</span>` : ""}
                         ${
-                          canEdit && isTiedTie
+                          canEditPen
                             ? `<select data-vpen="${esc(lastLeg.id)}">
                             <option value="">Elegir ganador por penales...</option>
                             <option value="${esc(teamA)}" ${winnerId === teamA ? "selected" : ""}>${esc(nameA)}</option>
@@ -1636,7 +1704,7 @@ function renderKnockoutBoard(comp, compMatches, teamsMap) {
         .join("");
 
       const innerContent =
-        st === "FINAL"
+        st === "F"
           ? `<div class="ko-final-stack">${tiesHtml}<div class="champion-box"><span>CAMPEÓN</span><h4>${esc(champName)}</h4></div></div>`
           : tiesHtml;
 
@@ -1648,7 +1716,7 @@ function renderKnockoutBoard(comp, compMatches, teamsMap) {
   bindViewerMatchEvents(compMatches);
 }
 
-function renderMatchCardHtml(m, teamRankMap = new Map()) {
+function renderMatchCardHtml(m, teamRankMap = new Map(), comp = null) {
   const teamsMap = new Map(state.teams.map((t) => [t.id, t]));
   const jugMap = new Map(state.jugadores.map((j) => [j.discordId, j]));
   const hTeam = teamsMap.get(m.homeTeamId);
@@ -1660,7 +1728,19 @@ function renderMatchCardHtml(m, teamRankMap = new Map()) {
   const hMeta = teamRankMap.get(m.homeTeamId);
   const aMeta = teamRankMap.get(m.awayTeamId);
   const ready = m.homeTeamId !== "TBD" && m.awayTeamId !== "TBD";
-  const canEdit = state.auth.canEditMatches && ready;
+  const unlocked = comp ? isMatchUnlocked(m, comp) : true;
+  const canEdit = state.auth.canEditMatches && ready && unlocked;
+  const isLockedPending = m.status === "PENDING" && !unlocked;
+  const isKnockoutMatch = comp?.format === "KNOCKOUT";
+  const normStage = normalizeKnockoutStage(m.stage);
+  const legText =
+    isKnockoutMatch && normStage && normStage !== "F"
+      ? comp?.isDoubleRound
+        ? Number(m.leg) === 2
+          ? "Vuelta"
+          : "Ida"
+        : "Partido único"
+      : "";
   const isTied =
     m.status === "PLAYED" &&
     m.homeScore !== null &&
@@ -1672,14 +1752,18 @@ function renderMatchCardHtml(m, teamRankMap = new Map()) {
       ? "status-played"
       : m.status === "WALKOVER"
         ? "status-walkover"
-        : "status-pending";
+        : isLockedPending
+          ? "status-locked"
+          : "status-pending";
 
   const statusLabel =
     m.status === "PLAYED"
       ? "JUGADO"
       : m.status === "WALKOVER"
         ? "WALKOVER"
-        : "PENDIENTE";
+        : isLockedPending
+          ? "BLOQUEADA"
+          : "PENDIENTE";
   const incOpen = state.openIncMatchIds.has(m.id);
 
   const playerOpts = (teamId, selId = "") =>
@@ -1772,6 +1856,7 @@ function renderMatchCardHtml(m, teamRankMap = new Map()) {
                 </div>
 
                 <div class="match-center">
+                    ${legText ? `<span class="match-leg-kicker">${esc(normStage)} · ${esc(legText)}</span>` : ""}
                     <span class="pill-badge ${statusCls}">${esc(statusLabel)}</span>
                     <div class="match-score-box">
                         <input class="score-input" type="number" min="0" data-vhs="${esc(m.id)}" value="${m.homeScore ?? ""}" ${!canEdit ? "disabled" : ""}>
@@ -2032,6 +2117,38 @@ function bindViewerMatchEvents(compMatches) {
 }
 
 // ---------- MERCADO ----------
+const MARKET_FILTER_DEFAULTS = Object.freeze({
+  "mk-search": "",
+  "mk-div": "",
+  "mk-pos": "",
+  "mk-estado": "",
+  "mk-rango": "",
+  "mk-order": "value-desc",
+});
+
+function syncMarketFilterHighlights() {
+  let activeCount = 0;
+  for (const [id, defVal] of Object.entries(MARKET_FILTER_DEFAULTS)) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    const current = id === "mk-search" ? el.value.trim() : el.value;
+    const isActive = current !== defVal;
+    if (isActive) activeCount++;
+    const label = el.closest("label");
+    if (label) label.classList.toggle("is-active", isActive);
+  }
+  const rail = document.querySelector("#view-mercado .market-rail");
+  if (rail) rail.classList.toggle("has-active-filters", activeCount > 0);
+  const countEl = document.getElementById("mk-active-count");
+  if (countEl) {
+    countEl.hidden = activeCount === 0;
+    countEl.textContent =
+      activeCount === 1 ? "1 activo" : `${activeCount} activos`;
+  }
+  const resetBtn = document.getElementById("mk-reset");
+  if (resetBtn) resetBtn.hidden = activeCount === 0;
+}
+
 function renderMarketView() {
   const officialLeagues = state.competitions
     .filter((c) => c.esDivisionOficial)
@@ -2043,7 +2160,7 @@ function renderMarketView() {
     officialLeagues
       .map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`)
       .join("");
-  divSel.value = prevDiv;
+  divSel.value = officialLeagues.some((d) => d.id === prevDiv) ? prevDiv : "";
 
   const teamsMap = new Map(state.teams.map((t) => [t.id, t]));
   const enriched = state.jugadores.map((j) =>
@@ -2063,6 +2180,7 @@ function renderMarketView() {
     rango: document.getElementById("mk-rango").value,
     order: document.getElementById("mk-order").value,
   });
+  syncMarketFilterHighlights();
 
   document.getElementById("market-total-badge").textContent =
     `${list.length} jugadores`;
@@ -2123,6 +2241,16 @@ function renderMarketView() {
       );
   },
 );
+const mkResetBtn = document.getElementById("mk-reset");
+if (mkResetBtn) {
+  mkResetBtn.onclick = () => {
+    for (const [id, defVal] of Object.entries(MARKET_FILTER_DEFAULTS)) {
+      const el = document.getElementById(id);
+      if (el) el.value = defVal;
+    }
+    renderMarketView();
+  };
+}
 
 // ---------- PREMIOS / BALÓN DE ORO ----------
 document.getElementById("btn-toggle-criterios").onclick = () => {
@@ -2843,16 +2971,25 @@ function renderAdminView() {
                       (t) => !parts.includes(t.id),
                     );
                     const isConfirmingDel = state.confirmDeleteCompId === c.id;
+                    const cActiveMd = Math.max(1, Number(c.currentMatchday) || 1);
+                    const cIsKo = c.format === "KNOCKOUT";
+                    const cUnit = cIsKo ? "R" : "J";
+                    const cHasNext = state.seasonMatches.some(
+                      (m) =>
+                        m.competitionId === c.id &&
+                        (Number(m.matchday) || 1) === cActiveMd + 1,
+                    );
                     return `<div class="admin-item-card">
                         <div class="admin-item-row">
                             <div>
                                 <strong>${esc(c.name)}</strong> ${c.esDivisionOficial ? `<span class="pill-badge">División Tier ${c.tier}</span>` : ""}
-                                <div class="field-help">${parts.length}/${c.maxParticipants || "—"} clubes · Ingreso: ${eur(c.premios?.porIngreso)} · Peso premios: ${c.pesoPremios ?? suggestCompetitionAwardWeight(c)} · Tema: ${esc(c.themeSlug)}</div>
+                                <div class="field-help">${parts.length}/${c.maxParticipants || "—"} clubes · Activa: ${cUnit}${cActiveMd} · Ingreso: ${eur(c.premios?.porIngreso)} · Peso premios: ${c.pesoPremios ?? suggestCompetitionAwardWeight(c)} · Tema: ${esc(c.themeSlug)}</div>
                             </div>
                             <div style="display:flex;gap:6px;flex-wrap:wrap;">
                                 <button class="btn sec sm" data-ac-edit="${esc(c.id)}">Editar</button>
                                 <button class="btn sec sm" data-ac-import="${esc(c.id)}">Importar clasificados</button>
                                 <button class="btn sm" data-ac-gen="${esc(c.id)}">Generar Fixture</button>
+                                ${c.fixtureGenerated ? `<button class="btn sec sm" data-ac-adv="${esc(c.id)}" ${!cHasNext ? "disabled" : ""} title="Desbloquear la siguiente ${cIsKo ? "ronda" : "jornada"}">${cHasNext ? `Avanzar a ${cUnit}${cActiveMd + 1} →` : `Última (${cUnit}${cActiveMd})`}</button>` : ""}
                                 ${isAdmin ? `<button class="btn sec sm" style="color:#dc2626;border-color:rgba(220,38,38,0.28);" data-ac-del="${esc(c.id)}">Eliminar</button>` : ""}
                             </div>
                         </div>
@@ -3195,7 +3332,21 @@ function renderAdminView() {
           const r = await generateCompetitionFixtures({
             competitionId: b.dataset.acGen,
           });
-          showFeedback(`Generados ${r.totalMatches} partidos.`);
+          showFeedback(
+            `Generados ${r.totalMatches} partidos (ronda/jornada activa iniciada en 1).`,
+          );
+        } catch (e) {
+          showFeedback(e.message, true);
+        }
+      };
+    });
+    document.querySelectorAll("[data-ac-adv]").forEach((b) => {
+      b.onclick = async () => {
+        try {
+          const r = await advanceCompetitionMatchday(b.dataset.acAdv);
+          showFeedback(
+            `Avanzada a jornada/ronda ${r.currentMatchday} (${r.nextMatchCount} partido(s) desbloqueados).`,
+          );
         } catch (e) {
           showFeedback(e.message, true);
         }

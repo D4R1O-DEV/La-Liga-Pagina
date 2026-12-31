@@ -171,6 +171,15 @@ export function filterMarketPlayers(players, filters = {}) {
       return (
         b.stats.goles - a.stats.goles || b.valorCalculado - a.valorCalculado
       );
+    if (order === "assists-desc")
+      return (
+        b.stats.asistencias - a.stats.asistencias ||
+        b.valorCalculado - a.valorCalculado
+      );
+    if (order === "saves-desc")
+      return (
+        b.stats.paradas - a.stats.paradas || b.valorCalculado - a.valorCalculado
+      );
     if (order === "name-asc")
       return String(a.apodo || a.robloxUser).localeCompare(
         String(b.apodo || b.robloxUser),

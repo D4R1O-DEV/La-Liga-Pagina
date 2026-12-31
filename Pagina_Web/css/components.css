@@ -1851,6 +1851,74 @@
   display: grid;
   gap: 12px;
   box-shadow: var(--shadow-card);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.market-rail.has-active-filters {
+  border-color: rgba(238, 29, 35, 0.35);
+  border-top: 3px solid var(--laliga-red);
+  box-shadow: 0 8px 24px rgba(238, 29, 35, 0.08);
+}
+
+.market-rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.market-rail-head h3 {
+  margin: 0;
+}
+
+.mk-active-count {
+  font-size: 11px;
+  font-weight: 800;
+  color: #b91c1c;
+  background: rgba(238, 29, 35, 0.1);
+  border: 1px solid rgba(238, 29, 35, 0.28);
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.mk-active-count[hidden],
+.mk-reset-btn[hidden] {
+  display: none;
+}
+
+.mk-reset-btn {
+  width: 100%;
+  justify-content: center;
+  color: #b91c1c;
+  border-color: rgba(238, 29, 35, 0.3);
+  background: #fff5f5;
+}
+
+.mk-reset-btn:hover {
+  background: #fee2e2;
+  border-color: rgba(238, 29, 35, 0.45);
+}
+
+.market-rail label.is-active {
+  color: #b91c1c;
+  font-weight: 800;
+}
+
+.market-rail label.is-active::before {
+  content: "● ";
+  font-size: 9px;
+  vertical-align: 1px;
+  color: var(--laliga-red);
+}
+
+.market-rail label.is-active input,
+.market-rail label.is-active select {
+  border-color: var(--laliga-red);
+  background-color: #fff5f5;
+  color: #11151c;
+  font-weight: 700;
+  box-shadow: 0 0 0 2px rgba(238, 29, 35, 0.12);
 }
 
 .market-grid {
@@ -2706,6 +2774,71 @@
   font-weight: 800;
   background: #ffffff;
   color: #11151c;
+}
+
+.matchday-admin-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.28);
+}
+
+.matchday-admin-bar[hidden] {
+  display: none;
+}
+
+.matchday-active-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: rgba(255, 255, 255, 0.94);
+  letter-spacing: 0.02em;
+}
+
+.matchday-admin-bar .btn.sec {
+  background: rgba(15, 23, 42, 0.9);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.matchday-admin-bar .btn.sec:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.match-leg-kicker {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.pill-badge.status-locked {
+  background: #e2e8f0;
+  color: #475569;
+  border-color: #cbd5e1;
+}
+
+.ko-leg-block.is-locked {
+  opacity: 0.8;
+}
+
+.ko-locked-tag {
+  display: inline-block;
+  align-self: flex-start;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(148, 163, 184, 0.2);
+  color: inherit;
+  border: 1px solid rgba(148, 163, 184, 0.38);
 }
 
 /* 3 botones blancos dentro del bloque rojo (Capturas 3 y 4) */

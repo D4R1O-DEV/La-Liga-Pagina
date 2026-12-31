@@ -15,7 +15,7 @@ import {
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import { auth, db } from "../firebase.js";
-import { getUserRole, isAdminRole } from "../config.js";
+import { getUserRole, isAdminRole, isStaffOrAdminRole } from "../config.js";
 import {
   buildMatchId,
   buildTeamStatsId,
@@ -317,11 +317,12 @@ function isPowerOfTwo(n) {
 }
 
 function stageNameForMatchCount(matchCount) {
-  if (matchCount === 1) return "FINAL";
-  if (matchCount === 2) return "SEMIFINAL";
-  if (matchCount === 4) return "CUARTOS";
-  if (matchCount === 8) return "OCTAVOS";
-  return `RONDA_${matchCount * 2}`;
+  if (matchCount === 1) return "F";
+  if (matchCount === 2) return "SF";
+  if (matchCount === 4) return "QF";
+  if (matchCount === 8) return "R16";
+  if (matchCount === 16) return "R32";
+  return `R${matchCount * 2}`;
 }
 
 function generateKnockoutMatches({
@@ -348,17 +349,17 @@ function generateKnockoutMatches({
 
   const totalRounds = Math.log2(n);
   const matches = [];
-  const roundSlots = []; // Por ronda: array de cruces [{ tieKey, leg1Id, leg2Id }]
+  const roundSlots = []; // Por ronda: array de cruces [{ tieKey, stage, matchday, leg1Id, leg2Id, twoLegs }]
   let currentMatchday = 1;
 
-  // Primero creamos la estructura vacía de IDs de todas las rondas para enlazar nextMatchTargets
+  // Primero creamos la estructura vacía de IDs de todas las rondas para enlazar nextMatchTargets.
+  // Los partidos de ida y vuelta de una misma fase comparten el mismo matchday secuencial.
   for (let r = 0; r < totalRounds; r++) {
     const tiesCount = n / Math.pow(2, r + 1);
     const stage = stageNameForMatchCount(tiesCount);
     const isFinal = tiesCount === 1;
     const twoLegs = isDoubleRound && !isFinal;
-    const mdIda = currentMatchday++;
-    const mdVuelta = twoLegs ? currentMatchday++ : null;
+    const mdRound = currentMatchday++;
 
     const ties = [];
     for (let t = 0; t < tiesCount; t++) {
@@ -367,7 +368,7 @@ function generateKnockoutMatches({
       const leg2Id = twoLegs
         ? `${seasonId}_${competitionId}_ko_${tieKey}_l2`
         : null;
-      ties.push({ tieKey, stage, mdIda, mdVuelta, leg1Id, leg2Id, twoLegs });
+      ties.push({ tieKey, stage, matchday: mdRound, leg1Id, leg2Id, twoLegs });
     }
     roundSlots.push(ties);
   }
@@ -399,7 +400,7 @@ function generateKnockoutMatches({
           seasonId,
           competitionId,
           divisionId: null,
-          matchday: tie.mdIda,
+          matchday: tie.matchday,
           stage: tie.stage,
           tieKey: tie.tieKey,
           leg: 1,
@@ -417,7 +418,7 @@ function generateKnockoutMatches({
             seasonId,
             competitionId,
             divisionId: null,
-            matchday: tie.mdVuelta,
+            matchday: tie.matchday,
             stage: tie.stage,
             tieKey: tie.tieKey,
             leg: 2,
@@ -615,8 +616,55 @@ export async function generateCompetitionFixtures({
     await batch.commit();
   }
 
-  await setDoc(compRef, { fixtureGenerated: true }, { merge: true });
-  return { totalMatches: generatedMatches.length };
+  await setDoc(
+    compRef,
+    { fixtureGenerated: true, currentMatchday: 1 },
+    { merge: true },
+  );
+  return { totalMatches: generatedMatches.length, currentMatchday: 1 };
+}
+
+/**
+ * Avanza currentMatchday en +1 validando que existan partidos en esa siguiente jornada/ronda.
+ * Compatible con competiciones ROUND_ROBIN, KNOCKOUT y copas previas ya creadas.
+ */
+export async function advanceCompetitionMatchday(competitionId) {
+  const uid = auth.currentUser?.uid || "";
+  if (!isStaffOrAdminRole(getUserRole(uid))) {
+    throw new Error("No tienes permisos para avanzar la jornada o ronda.");
+  }
+  if (!competitionId) throw new Error("Falta competitionId.");
+
+  const compRef = doc(db, "competitions", competitionId);
+  const compSnap = await getDoc(compRef);
+  if (!compSnap.exists()) throw new Error("La competición no existe.");
+
+  const comp = compSnap.data();
+  const currentMd = Math.max(1, Number(comp.currentMatchday) || 1);
+  const nextMd = currentMd + 1;
+
+  const matchesSnap = await getDocs(
+    query(
+      collection(db, "matches"),
+      where("seasonId", "==", comp.seasonId),
+      where("competitionId", "==", competitionId),
+    ),
+  );
+  const nextMatches = matchesSnap.docs.filter(
+    (d) => (Number(d.data().matchday) || 1) === nextMd,
+  );
+  if (!nextMatches.length) {
+    throw new Error(
+      `No existen partidos en la jornada/ronda ${nextMd}. Ya estás en la última fase disponible.`,
+    );
+  }
+
+  await updateDoc(compRef, { currentMatchday: nextMd });
+  return {
+    previousMatchday: currentMd,
+    currentMatchday: nextMd,
+    nextMatchCount: nextMatches.length,
+  };
 }
 
 export function validateOfficialPyramidWarnings(competitions) {

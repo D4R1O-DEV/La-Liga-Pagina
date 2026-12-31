@@ -2,7 +2,11 @@ import {
     collection, doc, getDoc, getDocs, query, where, runTransaction
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import { db } from "../firebase.js";
-import { createMovimientoDoc } from "../models/schema.js";
+import {
+    createMovimientoDoc,
+    KNOCKOUT_STAGE_PRIORITY,
+    normalizeKnockoutStage
+} from "../models/schema.js";
 import { sortStandingsRows } from "./standings.js";
 import { recordMatchResult } from "./matches.js";
 
@@ -43,19 +47,20 @@ export async function reconcileCompetitionMatchPrizes({ competitionId }) {
 }
 
 function resolveKnockoutStages(participants, matches) {
-    const finalMatch = matches.find(m => m.stage === "FINAL");
+    const finalMatch = matches.find(m => normalizeKnockoutStage(m.stage) === "F");
     if (!finalMatch || !["PLAYED", "WALKOVER"].includes(finalMatch.status) || !finalMatch.winnerTeamId) {
         throw new Error("La Gran Final aún no tiene ganador definido.");
     }
 
-    const stagePriority = ["CAMPEON", "FINAL", "SEMIFINAL", "CUARTOS", "OCTAVOS", "DIECISEISAVOS"];
+    const stagePriority = KNOCKOUT_STAGE_PRIORITY;
     const highestByTeam = new Map();
 
     const setBest = (teamId, stage) => {
+        const norm = normalizeKnockoutStage(stage);
         if (!teamId || teamId === "TBD") return;
         const current = highestByTeam.get(teamId);
-        if (!current || stagePriority.indexOf(stage) < stagePriority.indexOf(current)) {
-            highestByTeam.set(teamId, stage);
+        if (!current || (stagePriority.includes(norm) && (!stagePriority.includes(current) || stagePriority.indexOf(norm) < stagePriority.indexOf(current)))) {
+            highestByTeam.set(teamId, norm);
         }
     };
 
@@ -116,7 +121,9 @@ export async function payCompetitionEndPrizes({ competitionId }) {
     } else if (format === "KNOCKOUT") {
         const highestByTeam = resolveKnockoutStages(comp.participantTeamIds || [], matches);
         const porRonda = Array.isArray(comp.premios?.porRonda) ? comp.premios.porRonda : [];
-        const amountByStage = new Map(porRonda.map(r => [r.stage, Number(r.amount) || 0]));
+        const amountByStage = new Map(
+            porRonda.map(r => [normalizeKnockoutStage(r.stage), Number(r.amount) || 0])
+        );
 
         for (const [teamId, stage] of highestByTeam.entries()) {
             const amount = amountByStage.get(stage) || 0;

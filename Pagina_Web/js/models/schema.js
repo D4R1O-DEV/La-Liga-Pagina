@@ -207,6 +207,52 @@ export function calculateDynamicPrizes({
   return list;
 }
 
+export const KNOCKOUT_STAGE_PRIORITY = Object.freeze([
+  "CAMPEON",
+  "F",
+  "SF",
+  "QF",
+  "R16",
+  "R32",
+]);
+
+const KNOCKOUT_STAGE_ALIASES = Object.freeze({
+  CAMPEON: "CAMPEON",
+  F: "F",
+  FINAL: "F",
+  SF: "SF",
+  SEMIFINAL: "SF",
+  SEMIFINALES: "SF",
+  QF: "QF",
+  CUARTOS: "QF",
+  R16: "R16",
+  OCTAVOS: "R16",
+  R32: "R32",
+  DIECISEISAVOS: "R32",
+});
+
+export function normalizeKnockoutStage(stage) {
+  const raw = String(stage || "").trim().toUpperCase();
+  if (!raw) return "";
+  if (KNOCKOUT_STAGE_ALIASES[raw]) return KNOCKOUT_STAGE_ALIASES[raw];
+  const rondaMatch = raw.match(/^RONDA_(\d+)$/);
+  if (rondaMatch) return `R${rondaMatch[1]}`;
+  return raw;
+}
+
+export function isMatchUnlocked(match, comp) {
+  const matchMd = Number(match?.matchday) || 1;
+  const activeMd = Number(comp?.currentMatchday) || 1;
+  return matchMd <= activeMd;
+}
+
+export function isMatchPlayable(match, comp) {
+  if (!match) return false;
+  if (match.status !== "PENDING") return false;
+  if (match.homeTeamId === "TBD" || match.awayTeamId === "TBD") return false;
+  return isMatchUnlocked(match, comp);
+}
+
 export function calculateKnockoutPrizes({
   maxCampeon = 0,
   factorControl = 0.6,
@@ -220,11 +266,11 @@ export function calculateKnockoutPrizes({
     );
   }
   const n = assertInt(teamCount, "teamCount", 2);
-  const stages = ["CAMPEON", "FINAL"];
-  if (n >= 4) stages.push("SEMIFINAL");
-  if (n >= 8) stages.push("CUARTOS");
-  if (n >= 16) stages.push("OCTAVOS");
-  if (n >= 32) stages.push("DIECISEISAVOS");
+  const stages = ["CAMPEON", "F"];
+  if (n >= 4) stages.push("SF");
+  if (n >= 8) stages.push("QF");
+  if (n >= 16) stages.push("R16");
+  if (n >= 32) stages.push("R32");
 
   return stages.map((stage, idx) => ({
     stage,
