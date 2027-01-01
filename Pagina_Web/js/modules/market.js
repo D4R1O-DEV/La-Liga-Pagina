@@ -1,6 +1,8 @@
 import {
+  calculateGRL,
   calculatePlayerEconomics,
   POSICION_CUMULOS,
+  RANGO_BASE_EUROS,
 } from "../models/schema.js";
 
 export const POSITION_LABELS = Object.freeze({
@@ -23,25 +25,30 @@ export function formatPosicionLabel(pos) {
 }
 
 const RANK_LABELS = Object.freeze({
-  bronce_1: "Bronce 1",
-  bronce_2: "Bronce 2",
-  bronce_3: "Bronce 3",
-  plata_1: "Plata 1",
-  plata_2: "Plata 2",
-  plata_3: "Plata 3",
-  oro_1: "Oro 1",
-  oro_2: "Oro 2",
-  oro_3: "Oro 3",
-  leyenda_1: "Leyenda 1",
-  leyenda_2: "Leyenda 2",
-  leyenda_3: "Leyenda 3",
-  clase_mundial_1: "Clase Mundial 1",
-  clase_mundial_2: "Clase Mundial 2",
-  clase_mundial_3: "Clase Mundial 3",
+  bronce_1: "Bronce I",
+  bronce_2: "Bronce II",
+  bronce_3: "Bronce III",
+  plata_1: "Plata I",
+  plata_2: "Plata II",
+  plata_3: "Plata III",
+  oro_1: "Oro I",
+  oro_2: "Oro II",
+  oro_3: "Oro III",
+  all_star_1: "All Star I",
+  all_star_2: "All Star II",
+  all_star_3: "All Star III",
+  leyenda_1: "Leyenda I",
+  leyenda_2: "Leyenda II",
+  leyenda_3: "Leyenda III",
+  clase_mundial_1: "Clase Mundial I",
+  clase_mundial_2: "Clase Mundial II",
+  clase_mundial_3: "Clase Mundial III",
   salon_fama: "Salón de la Fama",
   bronce: "Bronce",
   plata: "Plata",
   oro: "Oro",
+  all_star: "All Star",
+  allstar: "All Star",
   leyenda: "Leyenda",
   clase_mundial: "Clase Mundial",
 });
@@ -81,12 +88,39 @@ export function enrichPlayerForMarket(
       )
     : null;
 
-  const econ = calculatePlayerEconomics({
-    rango: jugador.rango || "bronce_1",
-    rendimiento: jugador.rendimiento ?? 1,
-    rangoVerificadoEn: jugador.rangoVerificadoEn || null,
-    config: ligaConfig,
-  });
+  let econ;
+  try {
+    econ = calculatePlayerEconomics({
+      rango: jugador.rango || "bronce_1",
+      rendimiento: jugador.rendimiento ?? 1,
+      rangoVerificadoEn: jugador.rangoVerificadoEn || null,
+      config: ligaConfig,
+    });
+  } catch {
+    const ecCfg = ligaConfig?.economia || {};
+    const minPerf = Number(ecCfg.rendimientoMin ?? 0.7);
+    const maxPerf = Number(ecCfg.rendimientoMax ?? 1.5);
+    const clauseMult = Number(ecCfg.multiplicadorClausula ?? 1.5);
+    const perfRaw = Number(jugador.rendimiento ?? 1);
+    const perf = Number.isFinite(perfRaw)
+      ? Math.min(maxPerf, Math.max(minPerf, Number(perfRaw.toFixed(4))))
+      : 1;
+    const baseFallback =
+      Number(jugador.valor) > 0
+        ? Math.round(Number(jugador.valor) / perf)
+        : RANGO_BASE_EUROS.bronce_1;
+    const valor = Number(jugador.valor) > 0
+      ? Math.round(Number(jugador.valor))
+      : Math.round(baseFallback * perf);
+    econ = {
+      rango: String(jugador.rango || "bronce_1").trim().toLowerCase(),
+      rendimiento: perf,
+      grl: calculateGRL(perf, minPerf, maxPerf),
+      valor,
+      clausula: Math.round(valor * clauseMult),
+      rangoVencido: false,
+    };
+  }
 
   const seasonData = activeSeasonId
     ? jugador.statsBySeason?.[activeSeasonId]

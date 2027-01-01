@@ -4177,10 +4177,15 @@ subscribeLigaConfig((cfg) => {
   state.ligaConfig = cfg;
   renderActiveView();
 });
-subscribeJugadores((list) => {
-  state.jugadores = list;
-  renderActiveView();
-});
+subscribeJugadores(
+  (list) => {
+    state.jugadores = list;
+    renderActiveView();
+  },
+  (err) => {
+    showFeedback(`Error al cargar jugadores: ${err.message}`, true);
+  },
+);
 subscribeMovimientos((list) => {
   state.movimientos = list;
   if (state.view === "admin") renderAdminView();
