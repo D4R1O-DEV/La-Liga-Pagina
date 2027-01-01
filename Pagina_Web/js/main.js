@@ -2126,6 +2126,58 @@ const MARKET_FILTER_DEFAULTS = Object.freeze({
   "mk-order": "value-desc",
 });
 
+const MARKET_PAGE_SIZE = 12;
+let marketPage = 1;
+
+function buildPageNumbers(current, total) {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  const pages = new Set([1, total, current - 1, current, current + 1]);
+  const sorted = [...pages].filter((p) => p >= 1 && p <= total).sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i < sorted.length; i++) {
+    if (i > 0 && sorted[i] - sorted[i - 1] > 1) out.push("...");
+    out.push(sorted[i]);
+  }
+  return out;
+}
+
+function renderMarketPagination(totalItems, totalPages, startIdx, endIdx) {
+  const nav = document.getElementById("market-pagination");
+  if (!nav) return;
+  if (totalPages <= 1) {
+    nav.hidden = true;
+    nav.innerHTML = "";
+    return;
+  }
+  nav.hidden = false;
+  const nums = buildPageNumbers(marketPage, totalPages);
+  nav.innerHTML = `
+    <span class="mk-page-info">Mostrando ${startIdx + 1}–${endIdx} de ${totalItems}</span>
+    <div class="mk-page-controls">
+      <button type="button" class="mk-page-btn" data-mk-page="${marketPage - 1}" ${marketPage <= 1 ? "disabled" : ""}>← Anterior</button>
+      ${nums
+        .map((n) =>
+          n === "..."
+            ? '<span class="mk-page-ellipsis">…</span>'
+            : `<button type="button" class="mk-page-btn${n === marketPage ? " is-active" : ""}" data-mk-page="${n}" ${n === marketPage ? 'aria-current="page"' : ""}>${n}</button>`,
+        )
+        .join("")}
+      <button type="button" class="mk-page-btn" data-mk-page="${marketPage + 1}" ${marketPage >= totalPages ? "disabled" : ""}>Siguiente →</button>
+    </div>`;
+  nav.querySelectorAll("[data-mk-page]").forEach((btn) => {
+    btn.onclick = () => {
+      const next = Number(btn.dataset.mkPage);
+      if (!Number.isFinite(next) || next < 1 || next > totalPages || next === marketPage) return;
+      marketPage = next;
+      renderMarketView();
+      const target = document.getElementById("market-total-badge");
+      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+  });
+}
+
 function syncMarketFilterHighlights() {
   let activeCount = 0;
   for (const [id, defVal] of Object.entries(MARKET_FILTER_DEFAULTS)) {
@@ -2182,10 +2234,20 @@ function renderMarketView() {
   });
   syncMarketFilterHighlights();
 
+  const totalItems = list.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / MARKET_PAGE_SIZE));
+  if (marketPage > totalPages) marketPage = totalPages;
+  if (marketPage < 1) marketPage = 1;
+  const startIdx = (marketPage - 1) * MARKET_PAGE_SIZE;
+  const pageItems = list.slice(startIdx, startIdx + MARKET_PAGE_SIZE);
+  const endIdx = startIdx + pageItems.length;
+
   document.getElementById("market-total-badge").textContent =
-    `${list.length} jugadores`;
+    totalPages > 1
+      ? `${startIdx + 1}–${endIdx} de ${totalItems} jugadores`
+      : `${totalItems} ${totalItems === 1 ? "jugador" : "jugadores"}`;
   document.getElementById("market-players-grid").innerHTML =
-    list
+    pageItems
       .map((p) => {
         const st = formatEstadoMeta(p.estado);
         const tier = getGrlTierMeta(p.grlCalculado ?? 50);
@@ -2230,15 +2292,17 @@ function renderMarketView() {
         </article>`;
       })
       .join("") || "<p>No hay jugadores que coincidan con el filtro.</p>";
+  renderMarketPagination(totalItems, totalPages, startIdx, endIdx);
 }
 ["mk-search", "mk-div", "mk-pos", "mk-estado", "mk-rango", "mk-order"].forEach(
   (id) => {
-    document
-      .getElementById(id)
-      .addEventListener(
-        id === "mk-search" ? "input" : "change",
-        renderMarketView,
-      );
+    document.getElementById(id).addEventListener(
+      id === "mk-search" ? "input" : "change",
+      () => {
+        marketPage = 1;
+        renderMarketView();
+      },
+    );
   },
 );
 const mkResetBtn = document.getElementById("mk-reset");
@@ -2248,6 +2312,7 @@ if (mkResetBtn) {
       const el = document.getElementById(id);
       if (el) el.value = defVal;
     }
+    marketPage = 1;
     renderMarketView();
   };
 }
